@@ -35,6 +35,12 @@ const reasonPayloadTooLarge = "payload_too_large"
 // bearer token, on every endpoint that takes one.
 const reasonUnknownToken = "unknown_token"
 
+// reasonNoLedger means this instance has no submission history to answer with:
+// db_path is unset, or the database would not open. It is separate from an empty
+// history because "nothing recorded" and "nothing to record into" are different
+// answers and only one of them is the caller's business to fix.
+const reasonNoLedger = "no_ledger"
+
 // reasonMethodNotAllowed means the endpoint does not answer this method. It is a
 // reason rather than a bare status because a caller branches on reason, and it
 // pairs with the Allow header that names the methods that do work.
@@ -91,6 +97,10 @@ type server struct {
 	// dropped from the batch before the request is built, because every
 	// submitted URL spends crawl quota whether or not the engine already had it.
 	window *submitWindow
+	// ledger is the record of what was sent, or nil when db_path is unset or the
+	// database would not open. It is not part of runtime on purpose: it belongs to
+	// the process and outlives every config, so a reload must not replace it.
+	ledger *ledger
 	// recheckTimeout bounds one ?recheck=1, and is a field so a test can spend
 	// a few milliseconds instead of five seconds.
 	recheckTimeout time.Duration
@@ -310,6 +320,10 @@ func (s *server) routes() http.Handler {
 	// GET only, like /health: reading the counters has no side effects, and the
 	// mux answers any other method with 405 and an Allow of its own.
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	// The ledger's read side. It takes the same site token as /submit and answers
+	// only for that token's host, so reading history needs no privilege that
+	// submitting does not already need.
+	mux.HandleFunc("GET /history", s.handleHistory)
 	return mux
 }
 
@@ -438,6 +452,14 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	// latency histogram stay absent unless the engine was actually asked, so a
 	// local refusal cannot look like an engine answer.
 	s.metrics.record(site.Host, result, duration, engineInvoked(result))
+
+	// Written to the ledger only when the engine was actually asked. A batch this
+	// instance refused itself never left the process, has no engine status to
+	// report, and is already counted as a refusal in /metrics - a row here would
+	// put a submission in the history that no engine ever saw.
+	if result.EngineStatus != 0 {
+		s.ledger.record(site.Host, result.Sent, time.Now(), result.EngineStatus, result.Reason, r.RemoteAddr)
+	}
 
 	// Record a key verdict only when the submission produced one. A 200 proves
 	// the key works, 202 says validation is still pending, and 403 says the key
@@ -674,6 +696,121 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 // handleHealth answers whether the process is up. A stale key file is counted
 // as failed but never changes the status code: the process is up, and
 // restarting the container would not fix a key file on someone else's origin.
+// historyResponse is the ledger's read shape. It carries the site's own host
+// because the caller proved which host it is by holding that host's token, and
+// because a history that did not name its subject would be ambiguous once more
+// than one site is configured.
+type historyResponse struct {
+	OK      bool          `json:"ok"`
+	Host    string        `json:"host"`
+	Count   int           `json:"count"`
+	Entries []ledgerEntry `json:"entries"`
+}
+
+// handleHistory answers what this site has submitted, newest first.
+//
+// It is authenticated by the site's own token, which is the whole point: the host
+// comes from the token and never from the query, so a caller can only read the
+// history of the site it can already submit for. No new privilege is introduced -
+// reading your own submissions is not more than writing them.
+func (s *server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	rt := s.rt.Load()
+
+	token := bearerToken(r.Header.Get("Authorization"))
+	if token == "" {
+		writeJSON(w, http.StatusUnauthorized, submitResponse{
+			Status: http.StatusUnauthorized,
+			Reason: reasonUnknownToken,
+		})
+		return
+	}
+
+	site := rt.siteForToken(token)
+	if site == nil {
+		s.log.Warn("history rejected", "reason", reasonUnknownToken, "remote", r.RemoteAddr)
+		writeJSON(w, http.StatusUnauthorized, submitResponse{
+			Status: http.StatusUnauthorized,
+			Reason: reasonUnknownToken,
+		})
+		return
+	}
+
+	limit, since, err := parseHistoryQuery(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, submitResponse{
+			Status: http.StatusBadRequest,
+			Reason: reasonBadRequest,
+			Detail: err.Error(),
+		})
+		return
+	}
+
+	entries, err := s.ledger.history(site.Host, limit, since)
+	if errors.Is(err, errNoLedger) {
+		// Not an empty history: the deployment never configured db_path, or the
+		// database would not open. Answering an empty list would claim this site
+		// has never submitted anything, which is a different and false statement.
+		writeJSON(w, http.StatusServiceUnavailable, submitResponse{
+			Status: http.StatusServiceUnavailable,
+			Reason: reasonNoLedger,
+			Detail: "this instance has no submission ledger: set db_path in the config to record what is sent",
+		})
+		return
+	}
+	if err != nil {
+		s.log.Error("history read failed", "host", site.Host, "error", err)
+		writeJSON(w, http.StatusInternalServerError, submitResponse{
+			Status: http.StatusInternalServerError,
+			Reason: reasonEngineError,
+			Detail: "the submission ledger could not be read",
+		})
+		return
+	}
+
+	if entries == nil {
+		// A site that has accepted nothing yet is an empty array, not null: a
+		// caller that iterates the field should not have to check for null first.
+		entries = []ledgerEntry{}
+	}
+
+	writeJSON(w, http.StatusOK, historyResponse{
+		OK:      true,
+		Host:    site.Host,
+		Count:   len(entries),
+		Entries: entries,
+	})
+}
+
+// parseHistoryQuery reads limit and since, and refuses anything it cannot honour
+// rather than silently substituting a default - a caller that asked for 5000 rows
+// and got 500 would never know.
+func parseHistoryQuery(r *http.Request) (int, time.Time, error) {
+	query := r.URL.Query()
+
+	limit := defaultHistoryLimit
+	if raw := strings.TrimSpace(query.Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return 0, time.Time{}, fmt.Errorf("limit %q is not a number", hint(raw, maxValueHint))
+		}
+		if parsed < 1 || parsed > maxHistoryLimit {
+			return 0, time.Time{}, fmt.Errorf("limit %d is not between 1 and %d", parsed, maxHistoryLimit)
+		}
+		limit = parsed
+	}
+
+	var since time.Time
+	if raw := strings.TrimSpace(query.Get("since")); raw != "" {
+		ms, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return 0, time.Time{}, fmt.Errorf("since %q is not unix milliseconds", hint(raw, maxValueHint))
+		}
+		since = time.UnixMilli(ms).UTC()
+	}
+
+	return limit, since, nil
+}
+
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	rt := s.rt.Load()
 

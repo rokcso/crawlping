@@ -156,6 +156,24 @@ func cmdServe(args []string) error {
 
 	srv := newServerWithSource(cfg, newIndexNowClient(cfg.IndexNowEndpoint), log, raw)
 
+	// The ledger is opened here and not in the server's constructor, because a
+	// database that will not open is not a reason to refuse to serve: forwarding
+	// is the product and history is the audit. A failure is logged once, loudly
+	// enough to be found, and /history answers no_ledger from then on instead of
+	// pretending the site never submitted anything.
+	if cfg.DBPath != "" {
+		opened, err := openLedger(cfg.DBPath, time.Duration(cfg.HistoryDays)*24*time.Hour, log)
+		if err != nil {
+			log.Warn("submission ledger unavailable, serving without history",
+				"path", cfg.DBPath, "error", err)
+		} else {
+			defer opened.close()
+			srv.ledger = opened
+			log.Info("submission ledger open",
+				"path", cfg.DBPath, "history_days", cfg.HistoryDays)
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

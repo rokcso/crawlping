@@ -33,7 +33,15 @@ type Config struct {
 	Listen           string `yaml:"listen"`
 	IndexNowEndpoint string `yaml:"indexnow_endpoint"`
 	Limits           Limits `yaml:"limits"`
-	Sites            []Site `yaml:"sites"`
+	// DBPath turns the submission ledger on. Empty is off, and off is the
+	// default: the ledger needs a directory this process can write to, and a
+	// default path inside a container is a read-only filesystem and a startup
+	// warning nobody reads. Configuring it is a deliberate act.
+	DBPath string `yaml:"db_path"`
+	// HistoryDays is how long a recorded submission is kept. It only applies when
+	// DBPath is set.
+	HistoryDays int    `yaml:"history_days"`
+	Sites       []Site `yaml:"sites"`
 }
 
 // Limits bounds one submission. They are global rather than per site: a batch is
@@ -51,6 +59,15 @@ type Limits struct {
 const (
 	defaultListen   = "127.0.0.1:8080"
 	defaultEndpoint = "https://api.indexnow.org/indexnow"
+
+	// defaultHistoryDays is how long a recorded submission is kept when db_path
+	// is set and history_days is not. Long enough to answer "what did I submit
+	// last quarter" and short enough that the file does not grow without a
+	// bound on a deployment that submits every day.
+	defaultHistoryDays = 90
+	// maxHistoryDays bounds the retention an operator may ask for, so a typo
+	// cannot turn the ledger into something that never expires.
+	maxHistoryDays = 3650
 
 	// The submission limits. The defaults are deliberately far below what
 	// IndexNow accepts: a code path that sends hundreds of URLs is usually
@@ -131,6 +148,9 @@ func parseConfig(raw []byte) (*Config, error) {
 	if err := cfg.Limits.applyDefaults(); err != nil {
 		return nil, err
 	}
+	if err := cfg.applyHistoryDefaults(); err != nil {
+		return nil, err
+	}
 	if len(cfg.Sites) == 0 {
 		return nil, fmt.Errorf("config lists no sites")
 	}
@@ -204,6 +224,28 @@ func parseConfig(raw []byte) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// applyHistoryDefaults fills in the ledger's retention and refuses a value that
+// cannot mean anything. A zero is "not set" and takes the default, the same rule
+// the limits follow, so an omitted history_days is not a mistake.
+//
+// It runs whether or not db_path is set: a history_days left in place after
+// db_path was removed is harmless, and refusing it would make turning the ledger
+// off a two-line edit.
+func (c *Config) applyHistoryDefaults() error {
+	if c.HistoryDays == 0 {
+		c.HistoryDays = defaultHistoryDays
+	}
+
+	if c.HistoryDays < 1 || c.HistoryDays > maxHistoryDays {
+		return fmt.Errorf(
+			"history_days is %d; it has to be between 1 and %d",
+			c.HistoryDays, maxHistoryDays,
+		)
+	}
+
+	return nil
 }
 
 // applyDefaults fills in the submission limits and refuses a pair that cannot

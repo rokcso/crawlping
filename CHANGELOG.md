@@ -27,6 +27,29 @@ Five rules, and they are the whole convention:
 
 ## [Unreleased]
 
+### Added
+
+- **A submission ledger, and `GET /history` to read it.** Set `db_path` and every
+  submission that reaches the engine is written down: one row per URL, with the
+  engine's status, the reason it gave, the caller's address and the time. That is
+  the one question nothing could answer - the log line never carried the URLs, and
+  a recreated container took its log file with it. `/history` takes the same site
+  token as `/submit` and answers only for that token's host, so reading history
+  needs no privilege submitting does not already need. Retention is `history_days`
+  (90 by default), expired at startup and at most once a day after that.
+
+  It is opt-in and it is off the submission path on purpose: a database that will
+  not open, a full disk or a locked file is logged once and ignored, and
+  forwarding carries on without history. With no ledger configured, `/history`
+  answers `503 no_ledger` rather than an empty list, because "nothing recorded"
+  and "nothing to record into" are different answers. Nothing an existing
+  deployment does changes until `db_path` is set.
+
+  Compose gains a `./data` mount for it, separate from the read-only config, so
+  the process can write history without being able to rewrite the tokens it was
+  handed. `crawlping doctor` reports whether that directory is writable, and says
+  so plainly when the ledger is simply off.
+
 ## [0.2.1] - 2026-11-27
 
 ### Breaking

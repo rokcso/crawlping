@@ -14,6 +14,7 @@ the service. What it is for, and how to deploy it, is in the
 | `GET` | `/submit` | bearer token | `200`, `202` | Submit one URL, IndexNow's own form |
 | `GET` | `/health` | none; `?detail=1` needs a token | `200` | Counts, or per-host detail |
 | `GET` | `/metrics` | none; host labels need a token | `200` | Prometheus text format |
+| `GET` | `/history` | bearer token | `200` | What this site has submitted |
 
 The token is per site and is what decides the host: the host is never taken from
 the request, so a leaked token cannot be used for another domain. Every refusal
@@ -326,6 +327,71 @@ forever - for a rare event; an on-demand check costs only when it is asked for.
 A recheck that runs out of its 5 second budget leaves the recorded state alone
 rather than downgrading a good key because this instance ran out of patience,
 and a recheck is refused without a token like any other detail request.
+
+## `GET /history`
+
+What this site has submitted, newest first. It answers the one question the log
+line could not: *which URLs* went to IndexNow, and what came back.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/history?limit=2"
+```
+
+```json
+{"ok": true, "host": "example.com", "count": 2, "entries": [
+  {"batch": 8123, "url": "https://example.com/pricing", "sent_at": "2026-11-30T06:15:08Z", "engine_status": 200, "remote": "172.71.154.89:0"},
+  {"batch": 8122, "url": "https://example.com/blog/new-post", "sent_at": "2026-11-30T02:57:17Z", "engine_status": 200, "remote": "172.69.23.129:0"}
+]}
+```
+
+The token decides the host, exactly as it does on `/submit`: the body's `host` is
+the site that token belongs to, the query cannot name another, and a token that is
+not configured gets `401` before a single URL is written. Reading your own
+submissions needs no privilege that submitting them does not already need.
+
+| Field | Meaning |
+|---|---|
+| `batch` | the submission this row travelled in, so a batch of URLs reads back together |
+| `url` | the URL as it was sent, after cleaning and after the resubmission window |
+| `sent_at` | when it was sent, in UTC |
+| `engine_status` | the engine's HTTP status. `0` never appears: a batch this instance refused itself is not recorded |
+| `reason` | why the engine refused it; absent when the batch was accepted |
+| `remote` | the caller's address |
+
+Two query parameters, both optional:
+
+- `limit` - how many rows, 1 to 500, 50 when absent. A value outside that range is
+  `400`, not a silent clamp: a caller asking for 5000 and getting 500 would never
+  find out.
+- `since` - unix milliseconds; rows older than it are left out.
+
+What is **not** in here, and why:
+
+- **URLs the resubmission window dropped.** They were never sent. A history of
+  what this instance decided not to do would be a different feature, and it would
+  make `count` lie about how many submissions happened.
+- **Batches refused locally** (`throttled`, `overloaded`, `payload_too_large`,
+  `host_mismatch`, and the rest). The engine never saw them, so they have no
+  `engine_status`. They are counted in `/metrics` under
+  `crawlping_submission_reasons_total` instead, which is the family that answers
+  "why was this refused".
+- **Whether a URL was indexed.** IndexNow has no status API. `engine_status: 200`
+  means the engine accepted the notification; it says nothing about crawling or
+  ranking, and nothing here should be read as if it did.
+
+The ledger is opt-in: it needs `db_path` in the config and a directory this
+process can write to. With `db_path` unset - or a database that would not open -
+this endpoint answers `503` with `reason: "no_ledger"` rather than an empty list,
+because "nothing recorded" and "nothing to record into" are different statements
+and only one of them is worth acting on.
+
+```json
+{"ok": false, "status": 503, "reason": "no_ledger",
+ "detail": "this instance has no submission ledger: set db_path in the config to record what is sent"}
+```
+
+Retention is `history_days`, 90 by default: rows older than that are expired at
+startup and at most once a day after that.
 
 ## `GET /metrics`
 

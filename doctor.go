@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -99,6 +100,7 @@ func doctorConfig(out io.Writer, cfg *Config, configPath string) error {
 
 	checkListen(report, out, cfg)
 	checkEngine(report, out, cfg.IndexNowEndpoint)
+	checkHistory(report, out, cfg)
 	checkKeyFiles(report, out, cfg)
 
 	switch {
@@ -214,6 +216,60 @@ func checkEngine(report *doctorReport, out io.Writer, endpoint string) {
 	report.ok(out, "engine", "%s reachable in %s", address, time.Since(start).Round(time.Millisecond))
 }
 
+// checkHistory reports whether the ledger can be written, and says so plainly
+// when it is switched off.
+//
+// It proves writability by creating one temporary file and removing it again.
+// That is the only check that answers the question that actually bites in a
+// container: a nonroot uid handed a directory owned by someone else, where the
+// mode bits look fine and the create still fails. Reading the mode instead would
+// pass that deployment, and it would then run without history while every
+// submission kept succeeding - the silent failure this check exists to surface.
+//
+// The file is removed before the line is printed, so what doctor leaves behind is
+// still nothing; doctor's promise is that it changes no configuration and
+// submits nothing, and it keeps both.
+func checkHistory(report *doctorReport, out io.Writer, cfg *Config) {
+	if cfg.DBPath == "" {
+		// Not a failure. The ledger is opt-in, and a deployment that does not want
+		// history is configured, not broken - but it is worth a line, because a
+		// reader asking "where is the history" deserves the answer in this output.
+		report.note(out, "history is off: set db_path to record what is sent, and history_days to choose how long it is kept")
+		return
+	}
+
+	dir := filepath.Dir(cfg.DBPath)
+	if dir == "" {
+		dir = "."
+	}
+
+	if info, err := os.Stat(dir); err != nil {
+		report.fail(out, "history", "%s is not usable: %v", dir, err)
+		report.note(out, "the ledger writes %s; mount a writable directory there and run this process as its owner", cfg.DBPath)
+		return
+	} else if !info.IsDir() {
+		report.fail(out, "history", "%s is not a directory", dir)
+		return
+	}
+
+	probe, err := os.CreateTemp(dir, ".crawlping-doctor-*")
+	if err != nil {
+		report.fail(out, "history", "%s is not writable: %v", dir, err)
+		report.note(out, "run crawlping as the owner of %s, or point db_path somewhere the process can write", dir)
+		return
+	}
+	name := probe.Name()
+	probe.Close()
+	if err := os.Remove(name); err != nil {
+		// The create succeeded, so the directory is writable; a file that will not
+		// go away is worth saying out loud but is not this check's verdict.
+		report.note(out, "could not remove the probe file %s: %v", name, err)
+	}
+
+	report.ok(out, "history", "%s is writable, keeping %d days", cfg.DBPath, cfg.HistoryDays)
+}
+
+// checkKeyFiles reports what each key file answered.
 func checkKeyFiles(report *doctorReport, out io.Writer, cfg *Config) {
 	client := newIndexNowClient(cfg.IndexNowEndpoint)
 

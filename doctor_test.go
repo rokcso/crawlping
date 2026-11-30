@@ -377,3 +377,62 @@ func TestFreePortIsActuallyFree(t *testing.T) {
 	listener.Close()
 
 }
+
+func TestDoctorReportsTheLedgerIsOff(t *testing.T) {
+	// Off is configured, not broken: it is a note, and the exit status stays as it
+	// was. A reader asking "where is the history" gets the answer here.
+	report := &doctorReport{}
+	var out bytes.Buffer
+
+	checkHistory(report, &out, &Config{})
+
+	if report.failed != 0 {
+		t.Fatalf("the ledger being off counted as a failure: %d", report.failed)
+	}
+	if !strings.Contains(out.String(), "history is off") {
+		t.Fatalf("no note about the ledger being off:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "db_path") {
+		t.Fatalf("the note does not name the key that turns it on:\n%s", out.String())
+	}
+}
+
+func TestDoctorPassesAWritableLedgerDirectory(t *testing.T) {
+	dir := t.TempDir()
+	report := &doctorReport{}
+	var out bytes.Buffer
+
+	checkHistory(report, &out, &Config{
+		DBPath:      filepath.Join(dir, "crawlping.db"),
+		HistoryDays: 90,
+	})
+
+	if report.failed != 0 {
+		t.Fatalf("a writable directory failed: %d (%s)", report.failed, out.String())
+	}
+	if !strings.Contains(out.String(), "is writable") {
+		t.Fatalf("no ok line:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "90 days") {
+		t.Fatalf("the retention is not named:\n%s", out.String())
+	}
+}
+
+func TestDoctorFailsALedgerDirectoryThatIsMissing(t *testing.T) {
+	// The failure a container actually hits: the mount was never added, so the
+	// directory does not exist and history would be silently lost.
+	report := &doctorReport{}
+	var out bytes.Buffer
+
+	checkHistory(report, &out, &Config{
+		DBPath:      filepath.Join(t.TempDir(), "absent", "crawlping.db"),
+		HistoryDays: 90,
+	})
+
+	if report.failed != 1 {
+		t.Fatalf("a missing directory counted %d failures, want 1", report.failed)
+	}
+	if !strings.Contains(out.String(), "is not usable") {
+		t.Fatalf("the failure is not named:\n%s", out.String())
+	}
+}

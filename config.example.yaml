@@ -35,6 +35,25 @@ listen: "0.0.0.0:8080"
 #   https://indexnow.amazonbot.amazon/indexnow
 # indexnow_endpoint: https://api.indexnow.org/indexnow
 
+# Optional: the submission ledger. Off when db_path is unset, which is the
+# default, because the ledger needs a directory this process can write to and a
+# default path inside a container is a read-only filesystem.
+#
+# With it on, every submission that reaches the engine is written down - one row
+# per URL, with the engine's status and the reason it gave - so "what did I submit
+# last week" stops being a question only `docker logs` could answer, and survives
+# the container being recreated. /history reads it back for the site whose token
+# asks. Nothing here is on the submission path: a database that will not open is
+# logged and ignored, and forwarding carries on without history.
+#
+# The directory has to be writable by the uid that runs the service. In compose
+# that is the ./data mount, which docker-compose.yaml already declares.
+# db_path: /var/lib/crawlping/crawlping.db
+#
+# How long a recorded submission is kept, 1 to 3650. Expired at startup and at
+# most once a day after that.
+# history_days: 90
+
 # One entry per origin you submit for. Generate a token with:
 #   openssl rand -hex 32
 #

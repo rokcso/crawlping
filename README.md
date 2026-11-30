@@ -224,7 +224,8 @@ engine's own `200` or `202` on a real submission.
 
 A bearer token per site decides which host a request may submit for, so the host
 is never taken from the request and a leaked token cannot be used against another
-domain.
+domain. `/history` follows the same rule: it answers for the token's own host and
+for nothing else.
 
 | Method | Path | Auth | Success | What it does |
 |---|---|---|---|---|
@@ -232,6 +233,7 @@ domain.
 | `GET` | `/submit` | bearer token | `200`, `202` | Submit one URL, IndexNow's own form |
 | `GET` | `/health` | none; `?detail=1` needs a token | `200` | Counts, or per-host detail |
 | `GET` | `/metrics` | none; host labels need a token | `200` | Prometheus text format |
+| `GET` | `/history` | bearer token | `200` | What this site has submitted |
 
 ```bash
 curl -X POST http://127.0.0.1:8080/submit \

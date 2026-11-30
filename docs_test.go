@@ -71,7 +71,7 @@ func TestEveryServedPathIsDocumented(t *testing.T) {
 	// than proving the table complete. Closing that properly means registering
 	// routes from one slice both routes() and this test read, which is a change to
 	// routes() worth making when there are more than three of them.
-	served := []string{"/submit", "/health", "/metrics"}
+	served := []string{"/submit", "/health", "/metrics", "/history"}
 
 	documented := make(map[string]bool)
 	for _, endpoint := range endpointsInDocs(t) {

@@ -35,6 +35,12 @@ services:
       # invisible until a restart, and `docker kill -s HUP` would reload
       # the bytes it already had.
       - ./:/etc/crawlping:ro
+      # The submission ledger, if db_path is set. A separate writable directory,
+      # on purpose: the config stays read-only inside the container, so the
+      # process can write its history without being able to rewrite the tokens it
+      # was handed. It has to be owned by `user` above, or sqlite answers
+      # permission denied and the service runs without history.
+      - ./data:/var/lib/crawlping
 
 # Alternative shape: no published port at all, reached over a Cloudflare
 # Tunnel. Replace the whole `services:` block above with the block below and

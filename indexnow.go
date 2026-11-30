@@ -121,6 +121,13 @@ type submissionResult struct {
 	// Skipped counts the URLs the resubmission window dropped before the request
 	// was built. They were not sent, so they are not in Submitted.
 	Skipped int
+	// Sent is the batch that actually reached the engine, after cleaning and after
+	// the resubmission window. It exists for the ledger: the handler knows what the
+	// caller asked for, but only the client knows what survived filtering, and a
+	// recorded history of the request instead of the send would be a record of the
+	// wrong thing. It is internal and never rendered: the response reports counts,
+	// not URLs.
+	Sent []string
 }
 
 func (r submissionResult) accepted() bool {
@@ -362,7 +369,7 @@ func (c *indexNowClient) submitWithWindow(site Site, urls []string, window *subm
 	}
 	defer resp.Body.Close()
 
-	result := submissionResult{EngineStatus: resp.StatusCode, Skipped: skipped}
+	result := submissionResult{EngineStatus: resp.StatusCode, Skipped: skipped, Sent: clean}
 
 	switch {
 	case resp.StatusCode == http.StatusOK, resp.StatusCode == http.StatusAccepted:
