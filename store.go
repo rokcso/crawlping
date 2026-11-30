@@ -114,6 +114,15 @@ CREATE INDEX IF NOT EXISTS sent_by_host_at ON sent (host, at DESC);
 CREATE INDEX IF NOT EXISTS sent_by_url     ON sent (host, url, at DESC);
 CREATE INDEX IF NOT EXISTS sent_by_batch   ON sent (batch);
 CREATE INDEX IF NOT EXISTS sent_by_at      ON sent (at);
+
+-- The admin panel's own state: the password hash and the key that signs session
+-- cookies. It lives here rather than in config.yaml because it is not something a
+-- person edits - and because putting a password hash in a file the UI can write
+-- would mean the UI could rewrite the file that holds every site token.
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 `
 
 // openLedger opens the database and brings the schema up to date. An error means
@@ -350,3 +359,100 @@ func (l *ledger) warn(msg string, err error) {
 // act on, instead of an empty list that would read as "you have never submitted
 // anything".
 var errNoLedger = errors.New("ledger is not enabled")
+
+// The two settings the admin panel keeps. They are named constants so a typo is a
+// compile error rather than a panel that silently never finds its password.
+const (
+	settingAdminPassword = "admin_password"
+	settingSessionKey    = "session_key"
+)
+
+// setting reads one value. A key that was never written is not an error: it is
+// how "no password set yet" and "no session key yet" are represented, and both
+// have to be answered by generating one rather than by failing.
+func (l *ledger) setting(key string) (string, error) {
+	if l == nil {
+		return "", errNoLedger
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), ledgerWriteTimeout)
+	defer cancel()
+
+	var value string
+	err := l.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+
+	return value, nil
+}
+
+func (l *ledger) setSetting(key, value string) error {
+	if l == nil {
+		return errNoLedger
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), ledgerWriteTimeout)
+	defer cancel()
+
+	_, err := l.db.ExecContext(ctx,
+		`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		key, value)
+
+	return err
+}
+
+// hostSummary is one site's ledger totals, for the sites page: how much has been
+// sent and what the engine said about the last one.
+type hostSummary struct {
+	Sends      int
+	LastAt     time.Time
+	LastStatus int
+	LastReason string
+}
+
+// summaries returns one entry per host that has ever been recorded, keyed by
+// host.
+//
+// It is a single statement with window functions rather than a count and then a
+// lookup per host: the sites page asks for every host at once, and an N+1 there
+// would be paid on every page view.
+func (l *ledger) summaries() (map[string]hostSummary, error) {
+	if l == nil {
+		return nil, errNoLedger
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), ledgerWriteTimeout)
+	defer cancel()
+
+	rows, err := l.db.QueryContext(ctx, `
+		SELECT host, sends, at, engine_status, reason FROM (
+			SELECT host, at, engine_status, reason,
+			       COUNT(*) OVER (PARTITION BY host) AS sends,
+			       ROW_NUMBER() OVER (PARTITION BY host ORDER BY at DESC, id DESC) AS recency
+			FROM sent
+		) WHERE recency = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]hostSummary, 8)
+	for rows.Next() {
+		var (
+			host  string
+			ms    int64
+			entry hostSummary
+		)
+		if err := rows.Scan(&host, &entry.Sends, &ms, &entry.LastStatus, &entry.LastReason); err != nil {
+			return nil, err
+		}
+		entry.LastAt = time.UnixMilli(ms).UTC()
+		out[host] = entry
+	}
+
+	return out, rows.Err()
+}

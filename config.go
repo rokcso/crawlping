@@ -8,6 +8,7 @@ import (
 	pathpkg "path"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -40,7 +41,16 @@ type Config struct {
 	DBPath string `yaml:"db_path"`
 	// HistoryDays is how long a recorded submission is kept. It only applies when
 	// DBPath is set.
-	HistoryDays int    `yaml:"history_days"`
+	HistoryDays int `yaml:"history_days"`
+	// AdminListen turns the web UI on and decides where it answers. Empty is off,
+	// and off is the default.
+	//
+	// It is a second listener rather than a path on the first one on purpose: the
+	// port Workers call must never serve HTML, and separating them by network is
+	// stronger than separating them by an if statement. The UI also mutates
+	// nothing yet, but it is the surface that will, so the split is made before it
+	// has to be.
+	AdminListen string `yaml:"admin_listen"`
 	Sites       []Site `yaml:"sites"`
 }
 
@@ -149,6 +159,9 @@ func parseConfig(raw []byte) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.applyHistoryDefaults(); err != nil {
+		return nil, err
+	}
+	if err := cfg.checkAdmin(); err != nil {
 		return nil, err
 	}
 	if len(cfg.Sites) == 0 {
@@ -380,4 +393,39 @@ func checkKeyLocationHost(site Site) error {
 	}
 
 	return nil
+}
+
+// checkAdmin refuses a UI without a place to keep its own state.
+//
+// The admin panel stores a password hash and the key that signs its session
+// cookies, and both live in the ledger's database. Without db_path there is
+// nowhere to put them, and the alternatives are worse than refusing: a password
+// hash in config.yaml would put it in the file that holds every site token, and a
+// hash regenerated per process would log the operator out on every restart.
+func (c *Config) checkAdmin() error {
+	if c.AdminListen == "" {
+		return nil
+	}
+
+	if c.DBPath == "" {
+		return fmt.Errorf(
+			"admin_listen is %q but db_path is not set; the panel keeps its password hash and its session key in the ledger's database, so it needs one",
+			c.AdminListen,
+		)
+	}
+
+	if c.AdminListen == c.Listen {
+		return fmt.Errorf(
+			"admin_listen and listen are both %q; the admin panel is served on its own listener so the port Workers call never answers HTML",
+			c.AdminListen,
+		)
+	}
+
+	return nil
+}
+
+// historyRetention turns the configured days into the duration the ledger wants.
+// It is one place so cmdServe and admin set-password cannot disagree about it.
+func historyRetention(cfg *Config) time.Duration {
+	return time.Duration(cfg.HistoryDays) * 24 * time.Hour
 }

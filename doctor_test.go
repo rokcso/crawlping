@@ -436,3 +436,69 @@ func TestDoctorFailsALedgerDirectoryThatIsMissing(t *testing.T) {
 		t.Fatalf("the failure is not named:\n%s", out.String())
 	}
 }
+
+func TestDoctorSaysThePanelIsOff(t *testing.T) {
+	report := &doctorReport{}
+	var out bytes.Buffer
+
+	checkAdminPanel(report, &out, &Config{})
+
+	if report.failed != 0 {
+		t.Fatalf("the panel being off counted as a failure: %d", report.failed)
+	}
+	if !strings.Contains(out.String(), "web panel is off") {
+		t.Fatalf("no note about the panel being off:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "admin set-password") {
+		t.Fatalf("the note does not name the command that sets it up:\n%s", out.String())
+	}
+}
+
+func TestDoctorReadsAPanelBindAddress(t *testing.T) {
+	cases := []struct {
+		listen  string
+		want    string
+		failure bool
+	}{
+		{listen: "127.0.0.1:8081", want: "reachable from this machine only"},
+		{listen: "localhost:8081", want: "reachable from this machine only"},
+		{listen: "[::1]:8081", want: "reachable from this machine only"},
+		{listen: "0.0.0.0:8081", want: "every interface inside this machine"},
+		{listen: "10.0.0.5:8081", want: "reachable from the network it is bound to"},
+		{listen: "not-an-address", want: "", failure: true},
+	}
+
+	for _, testCase := range cases {
+		report := &doctorReport{}
+		var out bytes.Buffer
+
+		checkAdminPanel(report, &out, &Config{AdminListen: testCase.listen})
+
+		if testCase.failure {
+			if report.failed != 1 {
+				t.Fatalf("%q: expected a failure, got %d", testCase.listen, report.failed)
+			}
+			continue
+		}
+
+		if report.failed != 0 {
+			t.Fatalf("%q: unexpected failure (%s)", testCase.listen, out.String())
+		}
+		if !strings.Contains(out.String(), testCase.want) {
+			t.Fatalf("%q: output never says %q:\n%s", testCase.listen, testCase.want, out.String())
+		}
+	}
+}
+
+func TestDoctorWarnsAPanelOnEveryInterfaceIsPublishedSomewhere(t *testing.T) {
+	// A wildcard bind is normal inside a container, but the panel is the thing
+	// holding every token, so the warning has to be there either way.
+	report := &doctorReport{}
+	var out bytes.Buffer
+
+	checkAdminPanel(report, &out, &Config{AdminListen: "0.0.0.0:8081"})
+
+	if !strings.Contains(out.String(), "Tunnel or a proxy") {
+		t.Fatalf("a wildcard panel carries no warning:\n%s", out.String())
+	}
+}

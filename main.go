@@ -41,6 +41,8 @@ func main() {
 		err = cmdSite(os.Args[2:])
 	case "doctor":
 		err = cmdDoctor(os.Args[2:])
+	case "admin":
+		err = cmdAdmin(os.Args[2:])
 	case "check":
 		err = cmdCheck(os.Args[2:], os.Stdout)
 	case "healthcheck":
@@ -79,6 +81,8 @@ Usage:
   crawlping site list    [-config path]   every configured site, token masked
   crawlping check        [-config path]   verify every configured key file
   crawlping doctor       [-config path]   the whole deployment: config, port, egress, keys
+  crawlping admin set-password [-config path]
+                                          set the web panel's password; reads it without echo
   crawlping healthcheck  [-addr host:port] [-config path]
                                           exit 0 when the local API answers
   crawlping version
@@ -102,6 +106,14 @@ runs as the uid that owns the file - in a container that means
 --user "$(id -u):$(id -g)" - or what it writes will not be readable by the
 service. The key file still has to be deployed to the site: that is the one step
 no command here can do for you.
+
+admin is the web panel, and set-password is the only thing it does for now: the
+first password has to be set from a shell, because a first-run page that accepts
+the first password it is given can be claimed by whoever reaches it first, and
+this panel holds every site token. The panel needs db_path in the config - that is
+where the password hash and the session key live - and admin_listen decides the
+address it answers on, on its own listener so the port Workers call never serves
+HTML.
 
 healthcheck precedence: -addr wins when it is given. The address is dialed as
 is and the config file is never read, so a healthcheck still describes the
@@ -230,6 +242,41 @@ func cmdServe(args []string) error {
 
 	log.Info("listening", "addr", listener.Addr().String(), "sites", len(cfg.Sites), "version", version)
 
+	// The admin panel, on its own listener. A panel that cannot be built is a
+	// template that does not compile, which is a build mistake rather than a
+	// deployment one - so it stops the process here instead of surfacing as a 500
+	// the first time somebody opens it. The API listener is already up, so the
+	// error names the panel and nothing else.
+	var adminServer *http.Server
+
+	if cfg.AdminListen != "" {
+		panel, err := newUI(srv, log)
+		if err != nil {
+			return fmt.Errorf("the admin panel could not be built: %w", err)
+		}
+
+		adminListener, err := net.Listen("tcp", cfg.AdminListen)
+		if err != nil {
+			return fmt.Errorf("admin_listen %s: %w", cfg.AdminListen, err)
+		}
+
+		adminServer = &http.Server{
+			Handler:           panel.routes(),
+			ReadHeaderTimeout: serverReadHeaderTimeout,
+			ReadTimeout:       serverReadTimeout,
+			WriteTimeout:      serverWriteTimeout,
+			IdleTimeout:       serverIdleTimeout,
+		}
+
+		go func() {
+			if err := adminServer.Serve(adminListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				listenErr <- fmt.Errorf("admin listener: %w", err)
+			}
+		}()
+
+		log.Info("admin panel listening", "addr", adminListener.Addr().String())
+	}
+
 	// Key verification runs after the listener and in the background. Each check
 	// may take up to 10s, so doing this first used to delay the first byte by
 	// seconds-to-minutes on a slow-but-normal start. A bad key file is reported
@@ -247,6 +294,14 @@ func cmdServe(args []string) error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+
+	if adminServer != nil {
+		// Closed alongside the API so a shutdown does not leave a panel serving a
+		// process that has stopped accepting submissions.
+		if err := adminServer.Shutdown(shutdownCtx); err != nil {
+			log.Warn("admin panel did not shut down cleanly", "error", err)
+		}
+	}
 
 	return httpServer.Shutdown(shutdownCtx)
 }

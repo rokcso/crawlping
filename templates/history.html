@@ -1,0 +1,48 @@
+{{define "content"}}
+<header class="bar">
+  <strong>crawlping</strong>
+  <span class="muted">{{.Commit}}</span>
+  <span class="spacer"></span>
+  {{template "logout" .}}
+</header>
+
+<main>
+  <p><a href="/admin/sites">&larr; Sites</a></p>
+  <h1>{{.Host}}</h1>
+
+  <p>
+    <span class="pill {{.KeyState}}">{{.KeyState}}</span>
+    {{if .KeyDetail}}<small class="muted">{{.KeyDetail}}</small>{{end}}
+  </p>
+
+  {{if not .Ready}}
+    <p class="note">{{.Note}}</p>
+  {{else if eq .Count 0}}
+    <p class="note">Nothing recorded for this host yet. A submission is recorded once the engine has been asked.</p>
+  {{else}}
+  <table>
+    <thead>
+      <tr>
+        <th>Sent (UTC)</th>
+        <th>URL</th>
+        <th>Engine</th>
+        <th>Reason</th>
+        <th>From</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Entries}}
+      <tr>
+        <td class="nowrap">{{.SentAt}}</td>
+        <td class="url">{{.URL}}</td>
+        <td><span class="status s{{.EngineStatus}}">{{.EngineStatus}}</span></td>
+        <td>{{if .Reason}}{{.Reason}}{{else}}<span class="muted">accepted</span>{{end}}</td>
+        <td><small class="muted">{{.Remote}}</small></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  <p class="muted small">The most recent {{.Count}}. Batches are recorded per URL, and a batch the engine refused is kept with its reason.</p>
+  {{end}}
+</main>
+{{end}}

@@ -1,0 +1,11 @@
+{{/*
+  Shared by every signed-in page. htmx posts it and takes the HX-Redirect the
+  handler answers, so the button works with the script off as well: without htmx
+  the form is an ordinary POST and the handler redirects the same way.
+*/}}
+{{define "logout"}}
+<form method="post" action="/admin/logout" class="inline" hx-post="/admin/logout" hx-swap="none">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button type="submit" class="ghost">Sign out</button>
+</form>
+{{end}}

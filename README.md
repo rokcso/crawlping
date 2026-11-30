@@ -371,6 +371,48 @@ Two facts the numbers cannot show you:
   spoofable if it were ever exposed. Your log cannot tell you which caller sent
   what in that shape; use the per-site token to attribute traffic instead.
 
+## The web panel
+
+There is a small panel for looking at what this instance knows: the configured
+sites, each one's key state, and what it has submitted recently. It is read-only
+today - it adds nothing and changes nothing - and it answers on its own listener.
+
+```bash
+crawlping admin set-password -config config.yaml   # asks twice, echoes nothing
+```
+
+Then set `admin_listen` (and `db_path`, which the panel needs for its password
+hash and session key) and restart:
+
+```yaml
+admin_listen: "127.0.0.1:8081"
+```
+
+```
+http://127.0.0.1:8081/admin/sites
+```
+
+Two things about it are worth knowing before you expose it anywhere.
+
+**It does not go on the port Workers call.** `listen` serves the API and
+`admin_listen` serves the panel, and that is a network boundary rather than a
+condition inside a handler. The panel holds every site token, so the published
+port stays the thing that decides who can reach it: over an SSH tunnel
+(`ssh -L 8081:127.0.0.1:8081 you@host`), or as its own Tunnel hostname behind
+Cloudflare Access. `crawlping doctor` prints which interface the panel is bound
+to, and warns when that is every interface.
+
+**The first password comes from a shell, not a browser.** A setup page that takes
+the first password it is given can be claimed by whoever reaches it first; a
+command needs a shell on the box. Changing the password rotates the key that signs
+session cookies, so every session opened before the change stops working - which
+is also why the command tells you to restart.
+
+Sessions are `SameSite=Strict` and `HttpOnly`, every unsafe request is checked
+against `Origin` and a per-session token, and the pages carry a CSP with no
+`unsafe-eval`: the templates avoid the three htmx features that would need it, and
+a test fails the build if one appears.
+
 ## Why the flags are what they are
 
 Four decisions in the commands above cost the most when they are wrong, and each
@@ -460,6 +502,9 @@ One file per concern, in the order they are used rather than alphabetically.
 | | `metrics.go` | the counters, and the Prometheus text they render as |
 | engine | `indexnow.go` | the POST, the key-file fetch, the URL scope rules |
 | | `config.go` | the YAML shape, its defaults, and the checks that refuse one |
+| panel | `ui.go` | the admin panel: session, CSRF, the three pages |
+| | `argon.go` | Argon2id, in the PHC string the panel stores |
+| | `admin.go` | `admin set-password`, the panel's only out-of-band step |
 | limits | `ratelimit.go` | the per-host bucket behind an early `429` |
 | | `inflight.go` | the semaphores that bound concurrent engine work |
 | | `window.go` | the five-minute table that remembers what was just sent |

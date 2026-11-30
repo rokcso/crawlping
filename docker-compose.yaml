@@ -42,6 +42,13 @@ services:
       # permission denied and the service runs without history.
       - ./data:/var/lib/crawlping
 
+# The web panel, if config.yaml sets admin_listen, answers on a second port that
+# is deliberately NOT published here: it holds every site token, and the published
+# port is the boundary. Reach it over an SSH tunnel
+#   ssh -L 8081:127.0.0.1:8081 you@host   and open http://127.0.0.1:8081/admin/
+# or give a Tunnel ingress rule its own hostname with Cloudflare Access in front.
+# Never add -p 8081:8081 to this file.
+
 # Alternative shape: no published port at all, reached over a Cloudflare
 # Tunnel. Replace the whole `services:` block above with the block below and
 # change the config's `listen:` back to `127.0.0.1:8080`.

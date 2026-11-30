@@ -328,6 +328,11 @@ A recheck that runs out of its 5 second budget leaves the recorded state alone
 rather than downgrading a good key because this instance ran out of patience,
 and a recheck is refused without a token like any other detail request.
 
+> The web panel is **not** part of this contract. It answers on a separate
+> listener (`admin_listen`), requires a password rather than a site token, and is
+> meant for a browser. Nothing here has a `/admin` path, and a client that needs
+> history already has `/history`.
+
 ## `GET /history`
 
 What this site has submitted, newest first. It answers the one question the log

@@ -1,0 +1,20 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>crawlping{{if .Page}} · {{.Page}}{{end}}</title>
+<link rel="stylesheet" href="/static/app.css">
+{{/*
+  allowEval is off, which is what keeps a strict CSP possible: it turns off the
+  three htmx features that compile strings to JavaScript. Nothing in these
+  templates uses hx-on, a trigger filter or a js: value, and the test in
+  ui_test.go fails the build if one ever appears.
+*/}}
+<meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false}'>
+<script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+{{template "content" .}}
+</body>
+</html>{{end}}

@@ -54,6 +54,25 @@ listen: "0.0.0.0:8080"
 # most once a day after that.
 # history_days: 90
 
+# Optional: the web panel. Off when admin_listen is unset, and off is the default.
+#
+# It answers on its own listener, never on `listen`. That is the whole point: the
+# port a Worker calls must never serve HTML, and separating the two by address is
+# stronger than separating them by a condition inside one handler. The panel holds
+# every site token, so where it is reachable is the most consequential line in this
+# file - keep it on loopback and reach it through a Tunnel, or through an SSH
+# tunnel, rather than publishing it.
+#
+# It needs db_path: the password hash and the key that signs session cookies live
+# in the same database as the submission ledger, which is why one cannot be set
+# without the other.
+#
+# The first password is set from a shell, not from a browser - a first-run page
+# that accepts the first password it is given can be claimed by whoever reaches it
+# first:
+#   crawlping admin set-password -config config.yaml
+# admin_listen: "127.0.0.1:8081"
+
 # One entry per origin you submit for. Generate a token with:
 #   openssl rand -hex 32
 #

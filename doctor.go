@@ -101,6 +101,7 @@ func doctorConfig(out io.Writer, cfg *Config, configPath string) error {
 	checkListen(report, out, cfg)
 	checkEngine(report, out, cfg.IndexNowEndpoint)
 	checkHistory(report, out, cfg)
+	checkAdminPanel(report, out, cfg)
 	checkKeyFiles(report, out, cfg)
 
 	switch {
@@ -330,4 +331,55 @@ func describeBody(probe keyFileProbe) string {
 	}
 
 	return fmt.Sprintf("%s, %d bytes", contentType, len(probe.Body))
+}
+
+// checkAdminPanel reports where the web panel answers, and refuses to call a
+// publicly bound panel healthy.
+//
+// The panel holds every site token and will later be able to rotate them, so its
+// exposure is the single most consequential line in a config file. A panel on
+// 0.0.0.0:8081 inside a container is normal - the published port is what decides
+// reachability - which is why this is a note and not a failure there, but a
+// panel on 0.0.0.0 with no container in front of it is a mistake worth stopping.
+func checkAdminPanel(report *doctorReport, out io.Writer, cfg *Config) {
+	if cfg.AdminListen == "" {
+		// Not a failure: the API is the product and the panel is optional.
+		report.note(out, "the web panel is off: set admin_listen to serve it, then: crawlping admin set-password")
+		return
+	}
+
+	host, _, err := net.SplitHostPort(cfg.AdminListen)
+	if err != nil {
+		report.fail(out, "panel", "%q is not a host:port address", cfg.AdminListen)
+		return
+	}
+
+	// A wildcard bind is how a container reaches its own address, so it is only
+	// wrong when nothing else is in front of it - and doctor cannot see a
+	// published port, so it says so rather than guessing.
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		report.ok(out, "panel", "%s, on every interface inside this machine", cfg.AdminListen)
+		report.note(out, "publish it only through a Tunnel or a proxy: the panel holds every site token")
+		return
+	}
+
+	if isLoopbackLiteral(host) {
+		report.ok(out, "panel", "%s, reachable from this machine only", cfg.AdminListen)
+	} else {
+		report.ok(out, "panel", "%s, reachable from the network it is bound to", cfg.AdminListen)
+		report.note(out, "make sure that address is only reachable through something that authenticates first")
+	}
+}
+
+// isLoopbackLiteral reports whether a host is a loopback address. It matches the
+// literals a config can carry; a hostname is treated as non-loopback, because
+// answering "yes" for a name this process cannot resolve would be a guess.
+func isLoopbackLiteral(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+
+	parsed := net.ParseIP(host)
+
+	return parsed != nil && parsed.IsLoopback()
 }

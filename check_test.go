@@ -156,7 +156,7 @@ sites:
     token: %q
 `, configTestKey, keyServer.URL+"/key.txt", configTestToken,
 		configTestKey, "http://127.0.0.2"+strings.TrimPrefix(hang.URL, "http://127.0.0.1")+"/key.txt",
-		"{{SECRET_2fxaotjm}}")
+		"secondsite-token-0123456789abcdef")
 
 	out, err := runCheck(t, writeConfig(t, body))
 

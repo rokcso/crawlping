@@ -1,0 +1,39 @@
+{{define "content"}}
+<header class="bar">
+  <strong>crawlping</strong>
+  <span class="muted">{{.Commit}}</span>
+  <span class="spacer"></span>
+  {{template "logout" .}}
+</header>
+
+<main>
+  <h1>Sites</h1>
+
+  {{if not .HistoryReady}}<p class="note">{{.HistoryNote}}</p>{{end}}
+
+  <table>
+    <thead>
+      <tr>
+        <th>Host</th>
+        <th>Key</th>
+        <th>Sent</th>
+        <th>Last engine</th>
+        <th>Token</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <td><a href="/admin/sites/{{.Host}}">{{.Host}}</a></td>
+        <td><span class="pill {{.KeyState}}">{{.KeyState}}</span>{{if .KeyDetail}}<br><small class="muted">{{.KeyDetail}}</small>{{end}}</td>
+        <td class="num">{{.Sends}}</td>
+        <td>{{if .LastAt}}<span class="status s{{.LastStatus}}">{{.LastStatus}}</span> <small class="muted">{{.LastAt}}</small>{{if .LastReason}}<br><small class="muted">{{.LastReason}}</small>{{end}}{{else}}<span class="muted">never</span>{{end}}</td>
+        <td><code>{{.TokenMask}}</code></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+
+  <p class="muted small">Endpoint {{.Endpoint}}. Retention and the rest are in <code>config.yaml</code>.</p>
+</main>
+{{end}}

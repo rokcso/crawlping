@@ -29,6 +29,38 @@ Five rules, and they are the whole convention:
 
 ### Added
 
+- **A read-only web panel, on its own listener.** `admin_listen` serves three
+  pages: the configured sites with each one's key state and submission totals, one
+  site's recent submissions, and a login. It changes nothing yet - adding sites and
+  rotating tokens come later - and it is off unless `admin_listen` is set.
+
+  It is a second listener rather than a path on the existing one, on purpose: the
+  port a Worker calls must never serve HTML, and separating the two by address is
+  stronger than separating them inside one handler. The panel holds every site
+  token, so `crawlping doctor` now prints which interface it is bound to and warns
+  when that is every interface.
+
+  `crawlping admin set-password` sets the first password from a shell, reading it
+  twice without echo. A first-run page that accepts the first password it is given
+  can be claimed by whoever reaches it first. The password is argon2 at the
+  parameters OWASP names as its floor (19 MiB, two passes), and an older hash is
+  upgraded on the next successful login.
+
+  Sessions are `HttpOnly`, `SameSite=Strict` and signed with a key in the ledger's
+  database, so a restart does not log you out and a password change does - the key
+  is rotated by `admin set-password`, which is why that command asks for a restart.
+  Every unsafe request is checked against `Origin` and a per-session token. The
+  pages carry a CSP with no `unsafe-eval`: the templates avoid the three htmx
+  features that need it, and a test fails if one is ever added.
+
+  `admin_listen` requires `db_path`, because the panel keeps its password hash and
+  session key there rather than in `config.yaml` - which is the file holding every
+  site token. Nothing changes for an existing deployment until it is set.
+
+  Two dependencies join the build: `golang.org/x/crypto` for argon2 and
+  `golang.org/x/term` for reading a password without echo. The binary goes from
+  10.8 MB to 13.2 MB, and about 2 MB of that is `html/template` itself.
+
 - **A submission ledger, and `GET /history` to read it.** Set `db_path` and every
   submission that reaches the engine is written down: one row per URL, with the
   engine's status, the reason it gave, the caller's address and the time. That is
