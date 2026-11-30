@@ -745,7 +745,7 @@ func (s *server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entries, err := s.ledger.history(site.Host, limit, since)
+	entries, err := s.ledger.history(historyQuery{Host: site.Host, Limit: limit, Since: since})
 	if errors.Is(err, errNoLedger) {
 		// Not an empty history: the deployment never configured db_path, or the
 		// database would not open. Answering an empty list would claim this site

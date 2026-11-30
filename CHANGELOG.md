@@ -29,6 +29,38 @@ Five rules, and they are the whole convention:
 
 ### Added
 
+- **The panel is now built to a written design contract.** `docs/UI.md` derives it
+  from the Geist system in `docs/DESIGN-vercel.md` and records where it diverges
+  and why; `docs/ui-mockup.html` is a static sample of all of it.
+
+  The sites page gains a summary line (`2 sites · 1 needs attention`), a count
+  that names its window (`12 · 7d`) and relative timestamps. The site page gains a
+  header block naming the key file and what it covers, and a toolbar: a time range,
+  an all/failures filter and a URL search, all as plain links and a form so the
+  whole page works without JavaScript and every view is bookmarkable. History now
+  pages with `?before=`.
+
+  Engine refusals are turned into a clause - `key file refused`, `engine is
+  throttling this ip`, `awaiting key check` - with the raw payload behind
+  `<details>`. The panel used to print the engine's JSON into the table cell,
+  which was the one thing a diagnostic console cannot do. Key-file errors are
+  summarised the same way, so `could not be fetched` replaces an error chain that
+  used to truncate mid-URL.
+
+  404 and 500 now render in the panel's own shell rather than as bare text, the
+  footer carries the version and endpoint on every page, and a skip link is the
+  first focusable element.
+
+  The stylesheet is rewritten on the reference's tokens, with Geist Sans and Geist
+  Mono self-hosted as 140 KB of variable woff2 (SIL OFL 1.1, licence beside them).
+  Colour now appears only when something is wrong: a healthy key is plain ink, so
+  the scan is "nothing coloured means fine".
+
+  Four new tests hold the contract: the palette's contrast is recomputed from
+  `app.css`, every `hx-` element is required to have a no-JavaScript fallback,
+  engine details and key errors must humanise, and the shell must populate its
+  footer on every page. The contrast test earned its keep immediately by finding
+  two reference colours that do not clear 4.5:1 on the canvas they are used on.
 - **A read-only web panel, on its own listener.** `admin_listen` serves three
   pages: the configured sites with each one's key state and submission totals, one
   site's recent submissions, and a login. It changes nothing yet - adding sites and

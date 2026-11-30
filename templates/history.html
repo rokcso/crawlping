@@ -1,48 +1,76 @@
 {{define "content"}}
-<header class="bar">
-  <strong>crawlping</strong>
-  <span class="muted">{{.Commit}}</span>
-  <span class="spacer"></span>
-  {{template "logout" .}}
-</header>
+{{template "bar" .}}
+<main id="main">
+  <div class="head">
+    <div>
+      <h1>{{.Host}}</h1>
+      <p class="lede">
+        <span class="st {{tone .KeyState}}">{{.KeyState}}</span>
+        {{if .KeyDetail}}<span class="meta dim">{{.KeyDetail}}</span>{{end}}
+      </p>
+    </div>
+  </div>
 
-<main>
-  <p><a href="/admin/sites">&larr; Sites</a></p>
-  <h1>{{.Host}}</h1>
+  <div class="meta-grid">
+    <div><span class="eyebrow">Key file</span><code>{{.KeyFile}}</code></div>
+    <div><span class="eyebrow">Covers</span><code>{{.Covers}}</code></div>
+    <div><span class="eyebrow">Token</span><code>{{.TokenMask}}</code></div>
+  </div>
 
-  <p>
-    <span class="pill {{.KeyState}}">{{.KeyState}}</span>
-    {{if .KeyDetail}}<small class="muted">{{.KeyDetail}}</small>{{end}}
-  </p>
+  <nav class="toolbar">
+    <div class="seg">
+      <a href="{{rangeURL .Host "24h" .Result .Search}}">24h</a>
+      <a href="{{rangeURL .Host "7d" .Result .Search}}"{{if eq .Range "7d"}} class="on"{{end}}>7d</a>
+      <a href="{{rangeURL .Host "30d" .Result .Search}}"{{if eq .Range "30d"}} class="on"{{end}}>30d</a>
+      <a href="{{rangeURL .Host "all" .Result .Search}}"{{if eq .Range "all"}} class="on"{{end}}>all</a>
+    </div>
+    <div class="seg">
+      <a href="{{rangeURL .Host .Range "all" .Search}}"{{if eq .Result "all"}} class="on"{{end}}>all</a>
+      <a href="{{rangeURL .Host .Range "failures" .Search}}"{{if eq .Result "failures"}} class="on"{{end}}>failures</a>
+    </div>
+    {{/* A label above would break the row, so the search field is named for a
+         screen reader instead and keeps its visible placeholder. */}}
+    <form class="search" method="get" action="/admin/sites/{{.Host}}">
+      <input type="hidden" name="range" value="{{.Range}}">
+      <input type="hidden" name="result" value="{{.Result}}">
+      <input type="search" name="q" value="{{.Search}}" aria-label="search urls" placeholder="search url…">
+    </form>
+  </nav>
 
   {{if not .Ready}}
-    <p class="note">{{.Note}}</p>
+    <p class="notice warn">{{.Note}}</p>
   {{else if eq .Count 0}}
-    <p class="note">Nothing recorded for this host yet. A submission is recorded once the engine has been asked.</p>
+    <div class="empty">
+      {{if or .Search (eq .Result "failures")}}
+        <b>No submissions match this filter</b>
+        <span><a href="/admin/sites/{{.Host}}">Clear the filter</a></span>
+      {{else}}
+        <b>Nothing submitted yet</b>
+        <span>Send a URL with <code>/submit</code> and it appears here.</span>
+      {{end}}
+    </div>
   {{else}}
   <table>
+    <colgroup><col class="col-when"><col><col class="col-result"><col class="col-from"></colgroup>
     <thead>
-      <tr>
-        <th>Sent (UTC)</th>
-        <th>URL</th>
-        <th>Engine</th>
-        <th>Reason</th>
-        <th>From</th>
-      </tr>
+      <tr><th>When</th><th>URL</th><th>Result</th><th>From</th></tr>
     </thead>
     <tbody>
       {{range .Entries}}
-      <tr>
-        <td class="nowrap">{{.SentAt}}</td>
-        <td class="url">{{.URL}}</td>
-        <td><span class="status s{{.EngineStatus}}">{{.EngineStatus}}</span></td>
-        <td>{{if .Reason}}{{.Reason}}{{else}}<span class="muted">accepted</span>{{end}}</td>
-        <td><small class="muted">{{.Remote}}</small></td>
+      <tr{{if not .OK}} class="attention"{{end}}>
+        <td class="dim" data-l="When"><time datetime="{{.SentAt}}" title="{{.SentAt}}">{{.Age}}</time></td>
+        <td class="code url" data-l="URL">{{.URL}}</td>
+        <td data-l="Result">
+          <span class="st {{statusTone .Status}}">{{.Status}}</span>
+          {{if .Clause}}<span class="meta">{{.Clause}}</span>{{end}}
+          {{if .NeedsRaw}}<details><summary>raw</summary><pre>{{.Raw}}</pre></details>{{end}}
+        </td>
+        <td class="code dim" data-l="From">{{.Remote}}</td>
       </tr>
       {{end}}
     </tbody>
   </table>
-  <p class="muted small">The most recent {{.Count}}. Batches are recorded per URL, and a batch the engine refused is kept with its reason.</p>
+  {{if .OlderURL}}<a class="older" href="{{.OlderURL}}">older →</a>{{end}}
   {{end}}
 </main>
 {{end}}

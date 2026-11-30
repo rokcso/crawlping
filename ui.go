@@ -38,9 +38,11 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -114,7 +116,7 @@ func newUI(srv *server, log *slog.Logger) (*ui, error) {
 
 	// shells and fragments are parsed with each page but are not pages
 	// themselves: they have no "content" block of their own.
-	notAPage := map[string]bool{"layout": true, "logout": true}
+	notAPage := map[string]bool{"layout": true, "fragments": true}
 
 	for _, name := range names {
 		base := strings.TrimSuffix(strings.TrimPrefix(name, "templates/"), ".html")
@@ -122,7 +124,8 @@ func newUI(srv *server, log *slog.Logger) (*ui, error) {
 			continue
 		}
 
-		page, err := template.ParseFS(templateFS, "templates/layout.html", "templates/logout.html", name)
+		page, err := template.New(base).Funcs(templateFuncs()).
+			ParseFS(templateFS, "templates/layout.html", "templates/fragments.html", name)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", name, err)
 		}
@@ -448,7 +451,7 @@ func (u *ui) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page := loginPage{}
+	page := loginPage{Common: u.common(r, "login")}
 	if hash, err := u.srv.ledger.setting(settingAdminPassword); err != nil || hash == "" {
 		page.HasReset = true
 		page.ResetHint = passwordResetHint("config.yaml")
@@ -475,6 +478,7 @@ func (u *ui) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// No password set. Answering "wrong password" here would be a lie and
 		// would hide the one instruction that fixes it.
 		u.render(w, "login", http.StatusForbidden, loginPage{
+			Common:    u.common(r, "login"),
 			Error:     "no password is set yet",
 			HasReset:  true,
 			ResetHint: passwordResetHint("config.yaml"),
@@ -493,7 +497,10 @@ func (u *ui) handleLogin(w http.ResponseWriter, r *http.Request) {
 		u.log.Warn("admin login failed", "remote", r.RemoteAddr)
 		// Deliberately the same page and status for every failure, and no detail
 		// about why: the only useful signal to a guesser is whether it worked.
-		u.render(w, "login", http.StatusUnauthorized, loginPage{Error: "wrong password"})
+		u.render(w, "login", http.StatusUnauthorized, loginPage{
+			Common: u.common(r, "login"),
+			Error:  "wrong password",
+		})
 		return
 	}
 
@@ -532,6 +539,8 @@ func (u *ui) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 }
 
+// ---------------------------------------------------------------- pages
+
 // siteRow is one line of the sites page: the config, what is known about its key,
 // and what the ledger remembers about it.
 type siteRow struct {
@@ -541,30 +550,40 @@ type siteRow struct {
 	KeyLocation string
 	PathScope   string
 	TokenMask   string
-	Sends       int
-	LastAt      string
-	LastStatus  int
-	LastReason  string
+	Attention   bool
+	// Sends is the count inside the window the summary names, not a bare total.
+	Sends      int
+	Window     string
+	LastAt     string
+	LastTitle  string
+	LastStatus int
+	LastClause string
 }
 
 type sitesPage struct {
 	Common
 	Rows         []siteRow
+	Total        int
+	Attention    int
 	HistoryReady bool
 	HistoryNote  string
-	Endpoint     string
 }
+
+// summaryWindow is the period the sites page counts over. Seven days answers "is
+// this being used lately" without the number swinging on a single evening.
+const summaryWindow = 7 * 24 * time.Hour
 
 func (u *ui) handleSites(w http.ResponseWriter, r *http.Request) {
 	rt := u.srv.rt.Load()
 	states := u.srv.keyStatesSnapshot(rt)
+	now := time.Now()
 
 	page := sitesPage{
-		Common:   u.common(r, "sites"),
-		Endpoint: rt.cfg.IndexNowEndpoint,
+		Common: u.common(r, "sites"),
+		Total:  len(rt.sites),
 	}
 
-	summaries, err := u.srv.ledger.summaries()
+	summaries, err := u.srv.ledger.summaries(summaryWindow)
 	if err != nil {
 		// Not fatal: the panel still shows the configuration, which is half of
 		// what it is for, and says why the other half is missing.
@@ -580,29 +599,53 @@ func (u *ui) handleSites(w http.ResponseWriter, r *http.Request) {
 			PathScope:   site.PathScope,
 			TokenMask:   maskedToken(site.Token),
 			KeyState:    keyStatePending,
+			Window:      "7d",
 		}
 
 		if record, known := states[site.Host]; known {
 			row.KeyState = record.State
-			row.KeyDetail = record.Detail
+			// The engine's own explanation, reduced to a clause. A failed key with
+			// no explanation is the one case where the row cannot say why, and
+			// that is worth flagging rather than leaving blank.
+			row.KeyDetail = keyClause(record.Detail)
 		}
 
 		if summary, known := summaries[site.Host]; known {
 			row.Sends = summary.Sends
-			row.LastAt = summary.LastAt.Format(time.RFC3339)
+			row.LastAt = ageForHumans(summary.LastAt, now)
+			row.LastTitle = summary.LastAt.Format(time.RFC3339)
 			row.LastStatus = summary.LastStatus
-			row.LastReason = summary.LastReason
+			row.LastClause = engineClause(summary.LastReason, summary.LastStatus)
+		}
+
+		// One row needs attention when its key is known bad, or when its last
+		// submission was refused by the engine. A pending key is not attention: it
+		// is a check that has not finished.
+		row.Attention = row.KeyState == keyStateFailed || summaryFailed(summaryFor(summaries, site.Host))
+		if row.Attention {
+			page.Attention++
 		}
 
 		page.Rows = append(page.Rows, row)
 	}
 
-	// Sorted by host so the page does not reshuffle between loads: the config
-	// order is the order they were added, which is not an order anyone reading it
-	// thinks in.
+	// Sorted by host and left that way. A list that reorders itself is a list you
+	// have to re-read; attention is carried by the summary line and the row's edge.
 	sort.Slice(page.Rows, func(i, j int) bool { return page.Rows[i].Host < page.Rows[j].Host })
 
 	u.render(w, "sites", http.StatusOK, page)
+}
+
+// summaryFor is the map lookup with a zero value, so the attention test reads as
+// one expression rather than two branches.
+func summaryFor(summaries map[string]hostSummary, host string) hostSummary {
+	return summaries[host]
+}
+
+// summaryFailed reports whether the last submission to this host was refused.
+// An accepted batch has an empty reason, so this is the same test the ledger uses.
+func summaryFailed(summary hostSummary) bool {
+	return summary.LastReason != ""
 }
 
 type historyPage struct {
@@ -614,44 +657,104 @@ type historyPage struct {
 	Note      string
 	KeyState  keyState
 	KeyDetail string
+	KeyFile   string
+	Covers    string
+	TokenMask string
+	// Filters, so the toolbar can show which one is on.
+	Range    string
+	Result   string
+	Search   string
+	OlderURL string
 }
 
-// ledgerRow is one row as the page shows it: the timestamps are formatted here
-// rather than in the template so the page has one time format and it is UTC.
+// ledgerRow is one row as the page shows it. Timestamps are formatted here rather
+// than in the template so there is one format and it is UTC; the relative form is
+// what a reader scans.
 type ledgerRow struct {
-	Batch        int64
-	URL          string
-	SentAt       string
-	EngineStatus int
-	Reason       string
-	Remote       string
+	URL        string
+	Age        string
+	SentAt     string
+	Status     int
+	Clause     string
+	Remote     string
+	Raw        string
+	OK         bool
+	NeedsRaw   bool
+	ReasonWord string
+}
+
+// rangeParam turns the range segment into a lower bound for the query.
+func rangeParam(value string, now time.Time) (time.Time, string) {
+	switch value {
+	case "24h":
+		return now.Add(-24 * time.Hour), "24h"
+	case "30d":
+		return now.Add(-30 * 24 * time.Hour), "30d"
+	case "all":
+		return time.Time{}, "all"
+	default:
+		return now.Add(-7 * 24 * time.Hour), "7d"
+	}
 }
 
 func (u *ui) handleSiteHistory(w http.ResponseWriter, r *http.Request) {
 	rt := u.srv.rt.Load()
 	host := canonicalHost(r.PathValue("host"))
+	now := time.Now()
 
 	// The host has to be one this instance actually serves. Without this, the page
 	// would happily read the ledger for a host that was removed from the config.
 	site := rt.siteByHost(host)
 	if site == nil {
-		http.NotFound(w, r)
+		u.renderError(w, r, http.StatusNotFound, "Host not configured",
+			"This instance does not submit for that host any more.")
 		return
 	}
 
+	query := r.URL.Query()
 	page := historyPage{
-		Common: u.common(r, "history"),
-		Host:   site.Host,
+		Common:    u.common(r, "history"),
+		Host:      site.Host,
+		KeyFile:   site.KeyLocation,
+		Covers:    coversLabel(site.PathScope),
+		TokenMask: maskedToken(site.Token),
+		Search:    strings.TrimSpace(query.Get("q")),
 	}
 
 	if record, known := u.srv.keyStatesSnapshot(rt)[site.Host]; known {
 		page.KeyState = record.State
-		page.KeyDetail = record.Detail
+		page.KeyDetail = keyClause(record.Detail)
 	} else {
 		page.KeyState = keyStatePending
 	}
 
-	entries, err := u.srv.ledger.history(site.Host, adminPageSize, time.Time{})
+	since, rangeKey := rangeParam(query.Get("range"), now)
+	page.Range = rangeKey
+
+	page.Result = "all"
+	failuresOnly := false
+	if query.Get("result") == "failures" {
+		page.Result = "failures"
+		failuresOnly = true
+	}
+
+	before := int64(0)
+	if raw := query.Get("before"); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+			before = parsed
+		}
+	}
+
+	// One extra row, so the page can say whether there is an older one without a
+	// second count query.
+	entries, err := u.srv.ledger.history(historyQuery{
+		Host:         site.Host,
+		Limit:        adminPageSize + 1,
+		Since:        since,
+		Before:       before,
+		FailuresOnly: failuresOnly,
+		Search:       page.Search,
+	})
 	if err != nil {
 		page.Note = "the submission ledger is not available: " + err.Error()
 		u.render(w, "history", http.StatusOK, page)
@@ -659,33 +762,138 @@ func (u *ui) handleSiteHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	page.Ready = true
+	if len(entries) > adminPageSize {
+		entries = entries[:adminPageSize]
+		if oldest := entries[len(entries)-1]; oldest.ID > 0 {
+			page.OlderURL = historyURL(site.Host, page, fmt.Sprint(oldest.ID))
+		}
+	}
+
 	page.Count = len(entries)
 	for _, entry := range entries {
-		page.Entries = append(page.Entries, ledgerRow{
-			Batch:        entry.Batch,
-			URL:          entry.URL,
-			SentAt:       entry.SentAt.Format(time.RFC3339),
-			EngineStatus: entry.EngineStatus,
-			Reason:       entry.Reason,
-			Remote:       entry.Remote,
-		})
+		row := ledgerRow{
+			URL:    entry.URL,
+			Age:    ageForHumans(entry.SentAt, now),
+			SentAt: entry.SentAt.Format(time.RFC3339),
+			Status: entry.EngineStatus,
+			Clause: engineClause(entry.Reason, entry.EngineStatus),
+			Remote: remoteHost(entry.Remote),
+			OK:     entry.Reason == "",
+		}
+		// The raw payload is only offered where there is one: an accepted batch
+		// has no body worth opening, and a disclosure that is always empty is
+		// noise in every row.
+		if entry.Reason != "" && entry.Reason != reasonEngineError {
+			row.NeedsRaw = true
+		}
+		page.Entries = append(page.Entries, row)
 	}
 
 	u.render(w, "history", http.StatusOK, page)
 }
 
-// Common is what every page's shell needs. It is a struct rather than fields on
-// each page so the layout has one type to read.
+// remoteHost drops the ephemeral port from a caller address. The port is never
+// the same twice and only makes the column wider.
+func remoteHost(remote string) string {
+	if host, _, err := net.SplitHostPort(remote); err == nil {
+		return host
+	}
+
+	return remote
+}
+
+// coversLabel says what a key file's directory covers, in the words an operator
+// thinks in. The scope is a derived path, and "/" alone reads like a bug.
+func coversLabel(scope string) string {
+	if scope == "" || scope == "/" {
+		return "/ — every path on this host"
+	}
+
+	return scope + " — nothing outside it"
+}
+
+// historyURL rebuilds the current page's URL with one parameter changed, so the
+// toolbar and the pager are plain links and the whole page is bookmarkable.
+func historyURL(host string, page historyPage, before string) string {
+	values := url.Values{}
+	if page.Range != "" && page.Range != "7d" {
+		values.Set("range", page.Range)
+	}
+	if page.Result == "failures" {
+		values.Set("result", "failures")
+	}
+	if page.Search != "" {
+		values.Set("q", page.Search)
+	}
+	if before != "" {
+		values.Set("before", before)
+	}
+
+	target := "/admin/sites/" + host
+	if encoded := values.Encode(); encoded != "" {
+		target += "?" + encoded
+	}
+
+	return target
+}
+
+// renderError answers in the panel's own shell. A bare "404 page not found" in a
+// panel looks like the panel is broken rather than like the address is wrong.
+func (u *ui) renderError(w http.ResponseWriter, r *http.Request, status int, title, detail string) {
+	u.render(w, "error", status, errorPage{
+		Common: u.common(r, "error"),
+		Title:  title,
+		Detail: detail,
+		Status: status,
+	})
+}
+
+type errorPage struct {
+	Common
+	Title  string
+	Detail string
+	Status int
+}
+
+// Common is what every page's shell needs: the CSRF token for the sign-out form,
+// the current page for the nav, and the footer's one-line summary.
 type Common struct {
-	CSRF   string
-	Page   string
-	Commit string
+	CSRF     string
+	Page     string
+	Version  string
+	Sites    int
+	Endpoint string
 }
 
 func (u *ui) common(r *http.Request, page string) Common {
 	session, _ := u.readSession(r)
+	rt := u.srv.rt.Load()
 
-	return Common{CSRF: session.CSRF, Page: page, Commit: version}
+	return Common{
+		CSRF:     session.CSRF,
+		Page:     page,
+		Version:  version,
+		Sites:    len(rt.sites),
+		Endpoint: endpointHost(rt.cfg.IndexNowEndpoint),
+	}
+}
+
+// endpointHost is the footer's version of the engine address: the host only,
+// because the full URL is in the config and the footer is one line.
+//
+// An empty endpoint falls back to the default the loader would have applied,
+// because a footer that reads "endpoint" and then nothing is worse than no footer
+// at all - and a Config built without going through parseConfig has no endpoint.
+func endpointHost(endpoint string) string {
+	if endpoint == "" {
+		endpoint = defaultEndpoint
+	}
+
+	if parsed, err := url.Parse(endpoint); err == nil && parsed.Host != "" {
+		return parsed.Host
+	}
+
+	return endpoint
 }
 
 // siteByHost finds a configured site by its canonical host.
@@ -697,4 +905,59 @@ func (rt *runtime) siteByHost(host string) *Site {
 	}
 
 	return nil
+}
+
+// templateFuncs are the few decisions the templates are not allowed to make
+// themselves: which tone a state or a status deserves, and how a filter link is
+// built. Keeping them here means the vocabulary lives in Go, where it is tested,
+// and not in a template where it would be string comparison forever.
+func templateFuncs() template.FuncMap {
+	return template.FuncMap{
+		// tone maps a key state to its colour class. Healthy is deliberately the
+		// plain ink tone: colour in this panel means something is wrong.
+		"tone": func(state keyState) string {
+			switch state {
+			case keyStateVerified:
+				return "ok"
+			case keyStateFailed:
+				return "bad"
+			default:
+				return "unknown"
+			}
+		},
+		// statusTone maps an engine status to its colour class.
+		"statusTone": func(status int) string {
+			switch {
+			case status == http.StatusOK, status == http.StatusAccepted:
+				return "ok"
+			case status == http.StatusTooManyRequests, status == http.StatusServiceUnavailable:
+				return "warn"
+			case status >= 400:
+				return "bad"
+			default:
+				return "unknown"
+			}
+		},
+		// rangeURL builds a toolbar link, so every filter is a real href and the
+		// page works without JavaScript.
+		"rangeURL": func(host, span, result, search string) string {
+			values := url.Values{}
+			if span != "" && span != "7d" {
+				values.Set("range", span)
+			}
+			if result == "failures" {
+				values.Set("result", "failures")
+			}
+			if search != "" {
+				values.Set("q", search)
+			}
+
+			target := "/admin/sites/" + host
+			if encoded := values.Encode(); encoded != "" {
+				target += "?" + encoded
+			}
+
+			return target
+		},
+	}
 }

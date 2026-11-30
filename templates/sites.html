@@ -1,17 +1,17 @@
 {{define "content"}}
-<header class="bar">
-  <strong>crawlping</strong>
-  <span class="muted">{{.Commit}}</span>
-  <span class="spacer"></span>
-  {{template "logout" .}}
-</header>
+{{template "bar" .}}
+<main id="main">
+  <div class="head">
+    <div>
+      <h1>Sites</h1>
+      <p class="lede">{{.Total}} {{if eq .Total 1}}site{{else}}sites{{end}}{{if .Attention}} · <span class="tone-bad">{{.Attention}} needs attention</span>{{else}} · <span class="tone-ok">all healthy</span>{{end}}</p>
+    </div>
+  </div>
 
-<main>
-  <h1>Sites</h1>
-
-  {{if not .HistoryReady}}<p class="note">{{.HistoryNote}}</p>{{end}}
+  {{if not .HistoryReady}}<p class="notice warn">{{.HistoryNote}}</p>{{end}}
 
   <table>
+    <colgroup><col><col class="col-key"><col class="col-sent"><col class="col-engine"><col class="col-token"></colgroup>
     <thead>
       <tr>
         <th>Host</th>
@@ -23,17 +23,26 @@
     </thead>
     <tbody>
       {{range .Rows}}
-      <tr>
-        <td><a href="/admin/sites/{{.Host}}">{{.Host}}</a></td>
-        <td><span class="pill {{.KeyState}}">{{.KeyState}}</span>{{if .KeyDetail}}<br><small class="muted">{{.KeyDetail}}</small>{{end}}</td>
-        <td class="num">{{.Sends}}</td>
-        <td>{{if .LastAt}}<span class="status s{{.LastStatus}}">{{.LastStatus}}</span> <small class="muted">{{.LastAt}}</small>{{if .LastReason}}<br><small class="muted">{{.LastReason}}</small>{{end}}{{else}}<span class="muted">never</span>{{end}}</td>
-        <td><code>{{.TokenMask}}</code></td>
+      <tr{{if .Attention}} class="attention"{{end}}>
+        <td class="host" data-l="Host"><a href="/admin/sites/{{.Host}}">{{.Host}}</a></td>
+        <td data-l="Key">
+          <span class="st {{tone .KeyState}}">{{.KeyState}}</span>
+          {{if .KeyDetail}}<div class="detail">{{.KeyDetail}}</div>{{end}}
+        </td>
+        <td data-l="Sent">{{.Sends}} <span class="dim">· {{.Window}}</span></td>
+        <td data-l="Last engine">
+          {{if .LastAt}}
+            <span class="st {{statusTone .LastStatus}}">{{.LastStatus}}</span>
+            <time class="meta dim" datetime="{{.LastTitle}}" title="{{.LastTitle}}">{{.LastAt}}</time>
+            {{if .LastClause}}<div class="detail">{{.LastClause}}</div>{{end}}
+          {{else}}
+            <span class="st unknown">never</span>
+          {{end}}
+        </td>
+        <td class="code dim" data-l="Token">{{.TokenMask}}</td>
       </tr>
       {{end}}
     </tbody>
   </table>
-
-  <p class="muted small">Endpoint {{.Endpoint}}. Retention and the rest are in <code>config.yaml</code>.</p>
 </main>
 {{end}}

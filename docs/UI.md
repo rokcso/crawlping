@@ -59,6 +59,17 @@ shape every decision below.
 
 ### Changed, with the reason
 
+**Two reference colours are one step darker.** `--link` and `--error` both clear
+4.5:1 on white and both fail on the reference's own `#fafafa` canvas (4.36 and
+4.34), which is the surface this panel actually paints on. `#0064dd` and
+`#e00000` clear both. The contrast test caught this the first time it ran, which
+is the argument for having it.
+
+**The link blue is one step darker.** The reference's `#0070f3` measures 4.55:1
+on white and **4.36:1 on its own `#fafafa` canvas** — it does not clear 4.5 on the
+surface it is actually used on. `#0064dd` clears both. The contrast test caught
+this the first time it ran, which is the argument for having it.
+
 **Success is ink, not blue.** The reference maps success onto the link blue. In a
 status column that collides with every link on the page, and a `verified` badge
 that looks like a hyperlink is worse than no badge. So: healthy is plain `ink`,
@@ -118,8 +129,8 @@ red build rather than a slow drift.
 | `--ink` | `#171717` | `#ededed` | 17.93 / 16.60 | 16.91 / 18.04 |
 | `--body` | `#4d4d4d` | `#a1a1a1` | 8.45 / 7.92 | 7.66 / 8.13 |
 | `--mute` | `#707070` | `#8f8f8f` | 4.95 / 4.74 | 6.12 / 6.49 |
-| `--link` | `#0070f3` | `#52a8ff` | 4.55 / 4.27 | 7.92 / 8.41 |
-| `--error` | `#ee0000` | `#ff6166` | 4.53 / 4.25 | 6.74 / 7.16 |
+| `--link` | `#0064dd` | `#52a8ff` | 5.43 / 5.20 | 7.92 / 8.40 |
+| `--error` | `#e00000` | `#ff6166` | 5.04 / 4.83 | 6.74 / 7.16 |
 | `--warning` | `#ab570a` | `#f5a623` | 5.12 / 4.80 | 9.77 / 10.38 |
 | `--hairline` | `#ebebeb` | `#1f1f1f` | 1.19 — **decoration only** | 1.20 — same |
 | `--control-line` | `#d4d4d4` | `#3f3f3f` | 1.48 | 1.85 |

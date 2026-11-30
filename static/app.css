@@ -1,30 +1,80 @@
-/* One hand-written sheet, no preprocessor and no framework: there is a build
-   step to pay for either, and this panel has fewer than ten screens. Colours are
-   variables so the dark/light pair stays one file. */
+/* The panel's whole visual system.
+ *
+ * Derived from docs/DESIGN-vercel.md - the Geist system - and narrowed to what a
+ * diagnostic console needs. docs/UI.md records every token, and the divergences
+ * from the reference with their reasons. Two of those matter when reading this
+ * file:
+ *
+ *   - Colour appears only when something is wrong. Healthy is --ink, unknown is
+ *     --mute, and --error/--warning are the only chromatic values on a page.
+ *   - --hairline is decoration and never bounds a control; --control-line does.
+ *
+ * The contrast of every pair below is recomputed from this file by
+ * TestAdminPaletteHasContrast, so a "nicer" hex that fails is a red build.
+ */
 
-:root {
-  --bg: #0f1115;
-  --panel: #161a21;
-  --border: #262c36;
-  --text: #e6e9ef;
-  --muted: #8b94a3;
-  --link: #7aa2f7;
-  --ok: #4ade80;
-  --warn: #fbbf24;
-  --bad: #f87171;
+@font-face {
+  font-family: "Geist";
+  src: url("/static/fonts/geist-sans-variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/static/fonts/geist-mono-variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
 }
 
-@media (prefers-color-scheme: light) {
+:root {
+  --canvas: #fafafa;
+  --panel: #ffffff;
+  --ink: #171717;
+  --body: #4d4d4d;
+  --mute: #707070;
+  --link: #0064dd;
+  --error: #e00000;
+  --warning: #ab570a;
+  --hairline: #ebebeb;
+  --control-line: #d4d4d4;
+  --raise: #f5f5f5;
+
+  --t-h1: 20px;
+  --t-h2: 16px;
+  --t-body: 14px;
+  --t-meta: 12px;
+  --t-code: 13px;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+
+  --r-sm: 6px;
+  --r-md: 12px;
+  --r-full: 999px;
+
+  --sans: "Geist", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
   :root {
-    --bg: #f7f8fa;
-    --panel: #ffffff;
-    --border: #e2e5ea;
-    --text: #1a1d23;
-    --muted: #6b7280;
-    --link: #1d4ed8;
-    --ok: #15803d;
-    --warn: #a16207;
-    --bad: #b91c1c;
+    --canvas: #000000;
+    --panel: #0a0a0a;
+    --ink: #ededed;
+    --body: #a1a1a1;
+    --mute: #8f8f8f;
+    --link: #52a8ff;
+    --error: #ff6166;
+    --warning: #f5a623;
+    --hairline: #1f1f1f;
+    --control-line: #3f3f3f;
+    --raise: #141414;
   }
 }
 
@@ -32,69 +82,394 @@
 
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--ink);
+  font: var(--t-body)/20px var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-main { padding: 2rem 1.25rem 3rem; max-width: 68rem; margin: 0 auto; }
-h1 { font-size: 1.35rem; margin: 0 0 1rem; }
+/* The content takes the slack, so the footer sits at the bottom of the window on
+   a page with two rows instead of floating in the middle of it. */
+main { flex: 1 0 auto; }
+
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-.bar {
-  display: flex; align-items: center; gap: .75rem;
-  padding: .75rem 1.25rem;
-  border-bottom: 1px solid var(--border);
+/* The first focusable element. Off-screen until it is focused, then a real
+   button in the corner - not a hidden one that traps a keyboard user. */
+.skip {
+  position: absolute;
+  left: -9999px;
+  top: var(--s2);
+  padding: var(--s2) var(--s3);
   background: var(--panel);
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-sm);
+  z-index: 10;
 }
-.spacer { flex: 1; }
+.skip:focus { left: var(--s2); }
+
+:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+/* ── shell ─────────────────────────────────────────────────────────── */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  height: 56px;
+  padding: 0 var(--s5);
+  border-bottom: 1px solid var(--hairline);
+}
+.bar .brand {
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: -0.28px;
+}
+.bar .brand:hover { text-decoration: none; }
+.bar .crumb { color: var(--mute); }
+.bar .crumb b { color: var(--ink); font-weight: 400; }
+.bar .spacer { flex: 1; }
 .inline { display: inline; margin: 0; }
 
-table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
-th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-th { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
-tbody tr:hover { background: var(--panel); }
-td.num { text-align: right; font-variant-numeric: tabular-nums; }
-td.nowrap { white-space: nowrap; }
+main {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--s5);
+}
+
+footer {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--s5);
+  display: flex;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  color: var(--mute);
+  font-size: var(--t-meta);
+}
+
+h1 {
+  margin: 0 0 var(--s1);
+  font-size: var(--t-h1);
+  line-height: 28px;
+  letter-spacing: -0.4px;
+  font-weight: 600;
+}
+.lede { margin: 0; color: var(--body); }
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  margin-bottom: var(--s4);
+}
+
+/* ── type helpers ──────────────────────────────────────────────────── */
+
+.eyebrow {
+  display: block;
+  font-family: var(--mono);
+  font-size: var(--t-meta);
+  line-height: 16px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+}
+.code { font-family: var(--mono); font-size: var(--t-code); }
+.meta { font-size: var(--t-meta); line-height: 16px; color: var(--body); }
+.dim { color: var(--mute); }
+.tone-ok { color: var(--ink); }
+.tone-bad { color: var(--error); }
+
+/* ── status: colour only when something is wrong ───────────────────── */
+
+.st {
+  font-family: var(--mono);
+  font-size: var(--t-meta);
+  line-height: 16px;
+  font-weight: 500;
+}
+.st.ok { color: var(--ink); }
+.st.unknown { color: var(--mute); }
+.st.warn { color: var(--warning); }
+.st.bad { color: var(--error); }
+
+.detail {
+  margin-top: 1px;
+  font-size: var(--t-meta);
+  line-height: 16px;
+  color: var(--body);
+}
+
+/* ── table ─────────────────────────────────────────────────────────── */
+
+/* Column widths are declared, not measured: left to itself a table sizes a
+   column to its widest cell, and one long detail line then pushes every other
+   column right. They are classes rather than a style attribute because the panel
+   ships a CSP without 'unsafe-inline', and an inline width is silently dropped -
+   which is exactly how this was found. */
+.col-key { width: 24%; }
+.col-sent { width: 11%; }
+.col-engine { width: 18%; }
+.col-token { width: 10%; }
+.col-when { width: 11%; }
+.col-result { width: 26%; }
+.col-from { width: 16%; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: var(--s4);
+  font-variant-numeric: tabular-nums;
+}
+th {
+  font-family: var(--mono);
+  font-size: var(--t-meta);
+  line-height: 16px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+  text-align: left;
+  padding: 6px var(--s3);
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+td {
+  padding: 6px var(--s3);
+  height: 32px;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+td time { white-space: nowrap; }
+tbody tr:hover { background: var(--raise); }
+/* The last row's border already closes the table; this closes the block around
+   it, so a short table does not look truncated. */
+table::after { content: ""; display: block; border-bottom: 1px solid var(--hairline); }
+
+/* A row that needs attention carries its own left edge, so the scan does not
+   depend on reading the status word in every row. */
+tr.attention td:first-child { box-shadow: inset 2px 0 0 var(--error); }
+
+td.host a { font-family: var(--mono); font-size: var(--t-code); color: var(--ink); }
+td.host a:hover { color: var(--link); }
 td.url { word-break: break-all; }
 
-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; }
-.muted { color: var(--muted); }
-.small { font-size: .85rem; }
-
-.pill {
-  display: inline-block; padding: .1rem .5rem; border-radius: 999px;
-  border: 1px solid var(--border); font-size: .8rem;
+details { margin-top: 2px; }
+summary {
+  cursor: pointer;
+  color: var(--mute);
+  font-size: var(--t-meta);
+  line-height: 16px;
 }
-.pill.verified { color: var(--ok); border-color: currentColor; }
-.pill.pending { color: var(--muted); }
-.pill.failed { color: var(--bad); border-color: currentColor; }
-
-.status { font-variant-numeric: tabular-nums; font-weight: 600; }
-.status.s200, .status.s202 { color: var(--ok); }
-.status.s429, .status.s503 { color: var(--warn); }
-.status.s403, .status.s400, .status.s422 { color: var(--bad); }
-
-.card {
-  background: var(--panel); border: 1px solid var(--border);
-  border-radius: 10px; padding: 1.5rem; margin: 4rem auto;
+pre {
+  margin: 6px 0 0;
+  padding: var(--s3);
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  font: var(--t-code)/20px var(--mono);
+  color: var(--body);
+  overflow: auto;
+  max-width: 40ch;
 }
-.card.narrow { max-width: 22rem; }
 
-label { display: block; font-size: .85rem; color: var(--muted); margin: .75rem 0 .3rem; }
-input[type="password"], input[type="text"] {
-  width: 100%; padding: .55rem .65rem;
-  background: var(--bg); color: var(--text);
-  border: 1px solid var(--border); border-radius: 6px; font: inherit;
-}
-button {
-  margin-top: 1rem; padding: .55rem .9rem;
-  background: var(--link); color: #fff; border: 0; border-radius: 6px;
-  font: inherit; font-weight: 600; cursor: pointer;
-}
-button:hover { filter: brightness(1.1); }
-button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); margin: 0; padding: .35rem .7rem; font-weight: 400; }
+/* ── site page ─────────────────────────────────────────────────────── */
 
-.error { color: var(--bad); margin: .5rem 0; }
-.note { color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: .7rem .9rem; }
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s4) var(--s5);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--hairline);
+}
+.meta-grid code {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: var(--t-code);
+  color: var(--ink);
+  word-break: break-all;
+}
+
+.toolbar {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: var(--s5);
+}
+.seg {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+.seg a {
+  padding: 5px 10px;
+  color: var(--body);
+  font-size: var(--t-meta);
+  line-height: 16px;
+}
+.seg a:hover { text-decoration: none; background: var(--raise); }
+.seg a.on { background: var(--raise); color: var(--ink); font-weight: 500; }
+.seg a + a { border-left: 1px solid var(--control-line); }
+
+.search { flex: 1; min-width: 180px; }
+.search input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--ink);
+  font: var(--t-meta)/16px var(--sans);
+}
+.search input::placeholder { color: var(--mute); }
+
+.older {
+  display: block;
+  margin-top: var(--s4);
+  text-align: right;
+  font-size: var(--t-meta);
+}
+
+/* ── messages ──────────────────────────────────────────────────────── */
+
+/* The only boxed message in the panel, so a box always means the system is
+   talking. An empty list is not the system talking, which is why .empty is not
+   boxed. */
+.notice {
+  margin: var(--s4) 0;
+  padding: var(--s3) var(--s4);
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  border-left: 2px solid var(--warning);
+  border-radius: var(--r-md);
+  color: var(--body);
+}
+.notice.bad { border-left-color: var(--error); }
+
+.empty { max-width: 68ch; padding: var(--s1) 0; }
+.empty b {
+  display: block;
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+.empty span {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--t-meta);
+  line-height: 16px;
+  color: var(--body);
+}
+.empty.page {
+  margin: 64px auto;
+  max-width: 44ch;
+  text-align: center;
+}
+.empty.page a { white-space: nowrap; }
+
+/* ── buttons ───────────────────────────────────────────────────────── */
+
+/* 6px squares: the reference reserves pills for marketing CTAs, and this is app
+   chrome. One primary per screen. */
+.btn {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: var(--ink);
+  color: var(--canvas);
+  font: 500 var(--t-body)/20px var(--sans);
+  cursor: pointer;
+}
+.btn:hover { opacity: 0.88; }
+.btn.ghost {
+  background: var(--panel);
+  border-color: var(--hairline);
+  color: var(--ink);
+}
+.btn.ghost:hover { background: var(--raise); opacity: 1; }
+.btn.sm { height: 28px; padding: 0 10px; font-size: var(--t-meta); }
+
+/* ── login ─────────────────────────────────────────────────────────── */
+
+.login { display: flex; justify-content: center; padding: 64px var(--s5); }
+.login form {
+  width: 22rem;
+  padding: var(--s5);
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+.login h1 {
+  margin-bottom: var(--s4);
+  font-size: var(--t-h2);
+  line-height: 24px;
+  letter-spacing: -0.32px;
+}
+label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: var(--t-meta);
+  line-height: 16px;
+  color: var(--body);
+}
+.login input {
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--ink);
+  font: var(--t-body)/20px var(--sans);
+}
+.login .btn { width: 100%; height: 40px; margin-top: var(--s4); }
+.err { margin: var(--s3) 0 0; color: var(--error); font-size: var(--t-meta); }
+
+/* ── narrow ────────────────────────────────────────────────────────── */
+
+/* A phone is not the target, but it must not be broken. Rows become blocks and
+   each cell is labelled from its data-label attribute: CSS only, no second
+   rendering path. */
+@media (max-width: 720px) {
+  table, thead, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tr { padding: 10px 0; border-bottom: 1px solid var(--hairline); }
+  tr.attention { box-shadow: inset 2px 0 0 var(--error); }
+  tr.attention td:first-child { box-shadow: none; }
+  td { height: auto; padding: 2px var(--s3); border: 0; }
+  td[data-l]::before {
+    content: attr(data-l) " ";
+    font-family: var(--mono);
+    font-size: var(--t-meta);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--mute);
+  }
+  main, .bar, footer { padding-left: var(--s4); padding-right: var(--s4); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+/* The only motion in the panel: colour on a control, 120ms, nothing else. */
+a, .btn, .seg a, tbody tr { transition: background-color 120ms ease-out, color 120ms ease-out; }

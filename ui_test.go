@@ -12,12 +12,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -585,5 +587,260 @@ sites:
 	}
 	if !strings.Contains(err.Error(), "db_path") {
 		t.Fatalf("the error does not name the setting to add: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------- design contract
+
+// appPalette reads the colour tokens out of app.css, one theme at a time.
+//
+// It parses the file instead of restating the values, which is the whole point:
+// a test that hard-coded the hexes would pass while the stylesheet drifted.
+func appPalette(t *testing.T, dark bool) map[string]string {
+	t.Helper()
+
+	body, err := os.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+
+	// The dark block is an @media rule; the light values are in the first :root.
+	source := string(body)
+	if dark {
+		at := strings.Index(source, "prefers-color-scheme: dark")
+		if at < 0 {
+			t.Fatal("app.css has no dark theme")
+		}
+		source = source[at:]
+	}
+
+	open := strings.Index(source, ":root {")
+	if open < 0 {
+		t.Fatal("app.css has no :root block")
+	}
+	close := strings.Index(source[open:], "}")
+	if close < 0 {
+		t.Fatal("unterminated :root block")
+	}
+
+	tokens := make(map[string]string)
+	rule := regexp.MustCompile(`(--[a-z-]+):\s*(#[0-9a-fA-F]{6})`)
+	for _, match := range rule.FindAllStringSubmatch(source[open:open+close], -1) {
+		tokens[match[1]] = match[2]
+	}
+
+	return tokens
+}
+
+func relativeLuminance(hex string) float64 {
+	channel := func(at int) float64 {
+		value, _ := strconv.ParseInt(hex[at:at+2], 16, 32)
+		c := float64(value) / 255
+		if c <= 0.03928 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+
+	return 0.2126*channel(1) + 0.7152*channel(3) + 0.0722*channel(5)
+}
+
+func contrastRatio(a, b string) float64 {
+	la, lb := relativeLuminance(a), relativeLuminance(b)
+	high, low := math.Max(la, lb), math.Min(la, lb)
+
+	return (high + 0.05) / (low + 0.05)
+}
+
+func TestAdminPaletteHasContrast(t *testing.T) {
+	// The palette in docs/UI.md claims measured ratios. This is what makes that
+	// claim stay true: every informational colour is checked against both the
+	// panel and the canvas, and a later "nicer" hex is a red build.
+	for _, theme := range []struct {
+		name string
+		dark bool
+	}{{"light", false}, {"dark", true}} {
+		t.Run(theme.name, func(t *testing.T) {
+			tokens := appPalette(t, theme.dark)
+
+			// Text a reader must read at 12 to 14px: 4.5:1 minimum.
+			for _, name := range []string{"--ink", "--body", "--mute", "--link", "--error", "--warning"} {
+				value, known := tokens[name]
+				if !known {
+					t.Fatalf("%s is missing from the %s theme", name, theme.name)
+				}
+
+				for _, surface := range []string{"--panel", "--canvas"} {
+					if got := contrastRatio(value, tokens[surface]); got < 4.5 {
+						t.Fatalf("%s on %s is %.2f:1 in %s, want at least 4.5", name, surface, got, theme.name)
+					}
+				}
+			}
+
+			// --hairline is decoration and is allowed to be faint; it must never
+			// be the only thing that bounds a control, and --control-line is the
+			// token that does that.
+			if _, known := tokens["--hairline"]; !known {
+				t.Fatalf("--hairline is missing from the %s theme", theme.name)
+			}
+			if _, known := tokens["--control-line"]; !known {
+				t.Fatalf("--control-line is missing from the %s theme", theme.name)
+			}
+		})
+	}
+}
+
+func TestAdminHTMXHasANoScriptFallback(t *testing.T) {
+	// Every htmx attribute must sit on an element that still works without it.
+	// The panel is opened when something is broken, so "the script did not load"
+	// is not an acceptable way for it to fail.
+	files, err := templateFS.ReadDir("templates")
+	if err != nil {
+		t.Fatalf("read templates: %v", err)
+	}
+
+	element := regexp.MustCompile(`(?s)<(form|a|button)\b[^>]*>`)
+
+	for _, entry := range files {
+		name := "templates/" + entry.Name()
+		body, err := templateFS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+
+		for _, tag := range element.FindAllString(string(body), -1) {
+			if !strings.Contains(tag, "hx-") {
+				continue
+			}
+			if !strings.Contains(tag, "action=") && !strings.Contains(tag, "href=") {
+				t.Fatalf("%s: %s has an htmx attribute and no action/href fallback", name, tag)
+			}
+		}
+	}
+}
+
+func TestAdminHumanisesEngineDetail(t *testing.T) {
+	// The panel used to print the engine's JSON into a table cell. What matters is
+	// that a refusal becomes a clause, and that the raw body is still reachable
+	// rather than thrown away.
+	cases := map[string]struct {
+		result submissionResult
+		want   string
+	}{
+		"accepted": {
+			result: submissionResult{EngineStatus: 200},
+			want:   "",
+		},
+		"pending verification": {
+			result: submissionResult{EngineStatus: 202},
+			want:   "awaiting key check",
+		},
+		"key refused": {
+			result: submissionResult{EngineStatus: 403, Reason: reasonKeyRejected,
+				Detail: `{"errorCode":"UserForbiddedToAccessSite","message":"User is unauthorized to access the site."}`},
+			want: "key file refused: User is unauthorized to access the site",
+		},
+		"throttled by the engine": {
+			result: submissionResult{EngineStatus: 429, Reason: reasonRateLimited},
+			want:   "engine is throttling this ip",
+		},
+		"never landed": {
+			result: submissionResult{Reason: reasonEngineError, Detail: "dial tcp: connection refused"},
+			want:   "engine did not answer: dial tcp: connection refused",
+		},
+		"unmapped reason is named": {
+			result: submissionResult{EngineStatus: 418, Reason: "teapot"},
+			want:   "unmapped reason: teapot",
+		},
+	}
+
+	for name, testCase := range cases {
+		got := engineDetailHuman(testCase.result)
+		if got != testCase.want {
+			t.Fatalf("%s: got %q, want %q", name, got, testCase.want)
+		}
+		if strings.Contains(got, "{") {
+			t.Fatalf("%s: the clause still contains JSON: %q", name, got)
+		}
+	}
+}
+
+func TestAdminAgeForHumans(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		at   time.Time
+		want string
+	}{
+		{at: time.Time{}, want: "never"},
+		{at: now.Add(-30 * time.Second), want: "just now"},
+		{at: now.Add(-3 * time.Minute), want: "3m ago"},
+		{at: now.Add(-2 * time.Hour), want: "2h ago"},
+		{at: now.Add(-5 * 24 * time.Hour), want: "5d ago"},
+		{at: now.Add(-40 * 24 * time.Hour), want: "2026-10-21"},
+		// A row written by a process whose clock is ahead is not negative age.
+		{at: now.Add(time.Minute), want: "just now"},
+	}
+
+	for _, testCase := range cases {
+		if got := ageForHumans(testCase.at, now); got != testCase.want {
+			t.Fatalf("ageForHumans(%v) = %q, want %q", testCase.at, got, testCase.want)
+		}
+	}
+}
+
+func TestAdminShellCarriesTheFooterOnEveryPage(t *testing.T) {
+	// The footer is part of the shell, so it has to be populated by every page -
+	// including the login page, which is the one a signed-out reader sees. It once
+	// said "0 sites" and an empty endpoint there, because the page was rendered
+	// with an empty struct.
+	panel, _, password := testUI(t)
+
+	recorder := httptest.NewRecorder()
+	panel.routes().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/admin/login", nil))
+
+	body := recorder.Body.String()
+	if !strings.Contains(body, "1 site") && !strings.Contains(body, "1 sites") {
+		t.Fatalf("the login page footer does not report the site count:\n%s", body)
+	}
+	if !strings.Contains(body, "api.indexnow.org") {
+		t.Fatalf("the login page footer does not name the endpoint:\n%s", body)
+	}
+
+	// And the signed-in pages, which is where the same data comes from.
+	cookie := signIn(t, panel, password)
+	req := httptest.NewRequest(http.MethodGet, "/admin/sites", nil)
+	req.AddCookie(cookie)
+
+	signedIn := httptest.NewRecorder()
+	panel.routes().ServeHTTP(signedIn, req)
+
+	if !strings.Contains(signedIn.Body.String(), "api.indexnow.org") {
+		t.Fatal("the sites page footer does not name the endpoint")
+	}
+}
+
+func TestAdminKeyClauseIsReadable(t *testing.T) {
+	// The stored detail is a Go error chain. Left alone it truncates mid-URL in a
+	// table cell, which hides the only distinction that matters: unreachable
+	// versus present-but-wrong.
+	cases := map[string]string{
+		`key file unreachable: fetch key file: Get "https://shop.example.org/k.txt": EOF`: "could not be fetched",
+		"key file rejected: key file does not match indexnow_key":                         "file holds something else",
+		"key file rejected: key file returned 404":                                        "file is missing (404)",
+		"key file rejected: key file returned 403":                                        "fetch was refused (403)",
+		"key file unreachable: fetch key file: context canceled":                          "could not be fetched",
+	}
+
+	// Nothing to say about a key that has no recorded detail.
+	if got := keyClause(""); got != "" {
+		t.Fatalf("keyClause(\"\") = %q, want nothing", got)
+	}
+
+	for detail, want := range cases {
+		got := keyClause(detail)
+		if got != want {
+			t.Fatalf("keyClause(%q) = %q, want %q", detail, got, want)
+		}
 	}
 }

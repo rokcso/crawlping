@@ -31,6 +31,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,6 +66,9 @@ const (
 
 // ledgerEntry is one URL that was sent, as the API and the UI read it.
 type ledgerEntry struct {
+	// ID is the row's own identity, and the cursor a page uses to ask for the
+	// next one.
+	ID           int64     `json:"-"`
 	Batch        int64     `json:"batch"`
 	URL          string    `json:"url"`
 	SentAt       time.Time `json:"sent_at"`
@@ -265,12 +269,35 @@ func (l *ledger) record(host string, urls []string, at time.Time, engineStatus i
 	l.pruneIfDue(at)
 }
 
-// history returns one host's most recent sends, newest first.
-func (l *ledger) history(host string, limit int, since time.Time) ([]ledgerEntry, error) {
+// historyQuery is what one page of history asks for. It is a struct rather than
+// six parameters because every field is optional and a caller that wants only the
+// newest page should not have to spell out the rest.
+type historyQuery struct {
+	Host string
+	// Limit is the page size, clamped to [1, maxHistoryLimit].
+	Limit int
+	// Since bounds the page from below; zero means "everything".
+	Since time.Time
+	// Before is the id of the oldest row already shown, for paging backwards. It
+	// is an id rather than a timestamp because two submissions can share a
+	// millisecond, and a timestamp cursor would then either repeat or skip them.
+	Before int64
+	// FailuresOnly drops the rows the engine accepted.
+	FailuresOnly bool
+	// Search matches a substring of the URL, case-insensitively.
+	Search string
+}
+
+// history returns one page of a host's sends, newest first.
+//
+// The order is by id, not by timestamp: id is what inserts are ordered by, so it
+// is both the true insertion order and a cursor that cannot tie.
+func (l *ledger) history(query historyQuery) ([]ledgerEntry, error) {
 	if l == nil {
 		return nil, errNoLedger
 	}
 
+	limit := query.Limit
 	if limit <= 0 {
 		limit = defaultHistoryLimit
 	}
@@ -278,21 +305,35 @@ func (l *ledger) history(host string, limit int, since time.Time) ([]ledgerEntry
 		limit = maxHistoryLimit
 	}
 
-	query := `SELECT batch, url, at, engine_status, reason, remote FROM sent WHERE host = ?`
-	args := []any{host}
+	sqlQuery := `SELECT id, batch, url, at, engine_status, reason, remote FROM sent WHERE host = ?`
+	args := []any{query.Host}
 
-	if !since.IsZero() {
-		query += ` AND at >= ?`
-		args = append(args, since.UTC().UnixMilli())
+	if !query.Since.IsZero() {
+		sqlQuery += ` AND at >= ?`
+		args = append(args, query.Since.UTC().UnixMilli())
+	}
+	if query.Before > 0 {
+		sqlQuery += ` AND id < ?`
+		args = append(args, query.Before)
+	}
+	if query.FailuresOnly {
+		sqlQuery += ` AND reason <> ''`
+	}
+	if query.Search != "" {
+		// The escape character is declared, so a URL containing % or _ is a
+		// literal rather than a wildcard. Without this, searching for "100%"
+		// matches everything.
+		sqlQuery += ` AND url LIKE ? ESCAPE '\'`
+		args = append(args, "%"+escapeLike(query.Search)+"%")
 	}
 
-	query += ` ORDER BY at DESC, id DESC LIMIT ?`
+	sqlQuery += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
 
 	ctx, cancel := context.WithTimeout(context.Background(), ledgerWriteTimeout)
 	defer cancel()
 
-	rows, err := l.db.QueryContext(ctx, query, args...)
+	rows, err := l.db.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -302,16 +343,23 @@ func (l *ledger) history(host string, limit int, since time.Time) ([]ledgerEntry
 	for rows.Next() {
 		var (
 			entry ledgerEntry
+			id    int64
 			ms    int64
 		)
-		if err := rows.Scan(&entry.Batch, &entry.URL, &ms, &entry.EngineStatus, &entry.Reason, &entry.Remote); err != nil {
+		if err := rows.Scan(&id, &entry.Batch, &entry.URL, &ms, &entry.EngineStatus, &entry.Reason, &entry.Remote); err != nil {
 			return nil, err
 		}
+		entry.ID = id
 		entry.SentAt = time.UnixMilli(ms).UTC()
 		entries = append(entries, entry)
 	}
 
 	return entries, rows.Err()
+}
+
+// escapeLike makes a user's text a literal substring inside a LIKE pattern.
+func escapeLike(value string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(value)
 }
 
 // pruneIfDue expires rows older than the retention window, at most once a day.
@@ -408,19 +456,24 @@ func (l *ledger) setSetting(key, value string) error {
 // hostSummary is one site's ledger totals, for the sites page: how much has been
 // sent and what the engine said about the last one.
 type hostSummary struct {
+	// Sends is how many rows this host has inside the window the caller asked
+	// for; SendsTotal is all of them. The page shows the windowed one, because a
+	// number without a period answers a question nobody asked.
 	Sends      int
+	SendsTotal int
 	LastAt     time.Time
 	LastStatus int
 	LastReason string
 }
 
 // summaries returns one entry per host that has ever been recorded, keyed by
-// host.
+// host. window bounds the count the sites page shows: a number without a period
+// answers a question nobody asked.
 //
 // It is a single statement with window functions rather than a count and then a
 // lookup per host: the sites page asks for every host at once, and an N+1 there
 // would be paid on every page view.
-func (l *ledger) summaries() (map[string]hostSummary, error) {
+func (l *ledger) summaries(window time.Duration) (map[string]hostSummary, error) {
 	if l == nil {
 		return nil, errNoLedger
 	}
@@ -428,13 +481,16 @@ func (l *ledger) summaries() (map[string]hostSummary, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ledgerWriteTimeout)
 	defer cancel()
 
+	cutoff := time.Now().Add(-window).UTC().UnixMilli()
+
 	rows, err := l.db.QueryContext(ctx, `
-		SELECT host, sends, at, engine_status, reason FROM (
+		SELECT host, total, windowed, at, engine_status, reason FROM (
 			SELECT host, at, engine_status, reason,
-			       COUNT(*) OVER (PARTITION BY host) AS sends,
-			       ROW_NUMBER() OVER (PARTITION BY host ORDER BY at DESC, id DESC) AS recency
+			       COUNT(*) OVER (PARTITION BY host) AS total,
+			       SUM(CASE WHEN at >= ? THEN 1 ELSE 0 END) OVER (PARTITION BY host) AS windowed,
+			       ROW_NUMBER() OVER (PARTITION BY host ORDER BY id DESC) AS recency
 			FROM sent
-		) WHERE recency = 1`)
+		) WHERE recency = 1`, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +503,7 @@ func (l *ledger) summaries() (map[string]hostSummary, error) {
 			ms    int64
 			entry hostSummary
 		)
-		if err := rows.Scan(&host, &entry.Sends, &ms, &entry.LastStatus, &entry.LastReason); err != nil {
+		if err := rows.Scan(&host, &entry.SendsTotal, &entry.Sends, &ms, &entry.LastStatus, &entry.LastReason); err != nil {
 			return nil, err
 		}
 		entry.LastAt = time.UnixMilli(ms).UTC()

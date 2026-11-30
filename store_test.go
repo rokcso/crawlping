@@ -36,7 +36,7 @@ func TestLedgerRecordsOneRowPerURL(t *testing.T) {
 
 	opened.record("example.com", []string{"https://example.com/a", "https://example.com/b"}, at, 200, "", "127.0.0.1:1234")
 
-	entries, err := opened.history("example.com", 0, time.Time{})
+	entries, err := opened.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestLedgerGivesEverySubmissionItsOwnBatch(t *testing.T) {
 	opened.record("example.com", []string{"https://example.com/a"}, time.Now(), 200, "", "")
 	opened.record("example.com", []string{"https://example.com/a"}, time.Now(), 200, "", "")
 
-	entries, err := opened.history("example.com", 0, time.Time{})
+	entries, err := opened.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestLedgerKeepsHostsApart(t *testing.T) {
 	opened.record("a.example", []string{"https://a.example/x"}, time.Now(), 200, "", "")
 	opened.record("b.example", []string{"https://b.example/y"}, time.Now(), 200, "", "")
 
-	a, err := opened.history("a.example", 0, time.Time{})
+	a, err := opened.history(historyQuery{Host: "a.example", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestLedgerRecordsARefusalWithItsReason(t *testing.T) {
 
 	opened.record("example.com", []string{"https://example.com/a"}, time.Now(), 403, reasonKeyRejected, "")
 
-	entries, err := opened.history("example.com", 0, time.Time{})
+	entries, err := opened.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestLedgerHistoryHonoursLimitAndSince(t *testing.T) {
 	opened.record("example.com", []string{"https://example.com/old"}, now.Add(-2*time.Hour), 200, "", "")
 	opened.record("example.com", []string{"https://example.com/new"}, now, 200, "", "")
 
-	newest, err := opened.history("example.com", 1, time.Time{})
+	newest, err := opened.history(historyQuery{Host: "example.com", Limit: 1, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestLedgerHistoryHonoursLimitAndSince(t *testing.T) {
 		t.Fatalf("limit 1 = %+v, want the newest row only", newest)
 	}
 
-	recent, err := opened.history("example.com", 0, now.Add(-time.Hour))
+	recent, err := opened.history(historyQuery{Host: "example.com", Limit: 0, Since: now.Add(-time.Hour)})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestLedgerExpiresRowsPastRetention(t *testing.T) {
 	opened.lastPrune = time.Time{}
 	opened.pruneIfDue(time.Now())
 
-	entries, err := opened.history("example.com", 0, time.Time{})
+	entries, err := opened.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestLedgerPrunesAtMostOnceADay(t *testing.T) {
 	opened.lastPrune = now.Add(-time.Minute)
 	opened.pruneIfDue(now)
 
-	entries, err := opened.history("example.com", 0, time.Time{})
+	entries, err := opened.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestNilLedgerRecordsNothingAndSaysSo(t *testing.T) {
 
 	missing.record("example.com", []string{"https://example.com/a"}, time.Now(), 200, "", "")
 
-	if _, err := missing.history("example.com", 0, time.Time{}); !errors.Is(err, errNoLedger) {
+	if _, err := missing.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}}); !errors.Is(err, errNoLedger) {
 		t.Fatalf("history error = %v, want errNoLedger", err)
 	}
 	if err := missing.close(); err != nil {
@@ -239,7 +239,7 @@ func TestLedgerSurvivesAReopen(t *testing.T) {
 	}
 	defer second.close()
 
-	entries, err := second.history("example.com", 0, time.Time{})
+	entries, err := second.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestSubmitRecordsTheBatchThatReachedTheEngine(t *testing.T) {
 		t.Fatalf("submit: status = %d (%v)", recorder.Code, body)
 	}
 
-	entries, err := srv.ledger.history("example.com", 0, time.Time{})
+	entries, err := srv.ledger.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
@@ -309,7 +309,7 @@ func TestSubmitRecordsNothingOnALocalRefusal(t *testing.T) {
 		t.Fatalf("status = %d, want the local refusal", recorder.Code)
 	}
 
-	entries, err := srv.ledger.history("example.com", 0, time.Time{})
+	entries, err := srv.ledger.history(historyQuery{Host: "example.com", Limit: 0, Since: time.Time{}})
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}
