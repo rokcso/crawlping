@@ -523,7 +523,8 @@ a container that builds, starts, and is unreachable from the host.
 
 `docs/API.md` is the HTTP contract. `docs/UI.md` is the design contract for the
 web panel - what it is for, its tokens and components, and the rules that are
-checked by tests - and `docs/ui-mockup.html` is a static sample of it to read the
+checked by tests. `docs/DESIGN-vercel.md` is the visual reference it is derived
+from (the Geist system), and `docs/ui-mockup.html` is a static sample to read the
 design as a whole, not something the panel serves.
 
 ## Releasing

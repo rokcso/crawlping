@@ -4,6 +4,7 @@
   It exists so the design can be read as a whole before it is implemented, and so
   a disagreement about spacing or density has something concrete to point at.
   static/app.css is the source of truth for the tokens; this file copies them.
+  Derived from docs/DESIGN-vercel.md; docs/UI.md records what changed and why.
 -->
 <html lang="en">
 <head>
@@ -11,137 +12,170 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>crawlping panel</title>
 <style>
+  @font-face{
+    font-family:"Geist"; src:url("../static/fonts/geist-sans-variable.woff2") format("woff2");
+    font-weight:100 900; font-style:normal; font-display:swap;
+  }
+  @font-face{
+    font-family:"Geist Mono"; src:url("../static/fonts/geist-mono-variable.woff2") format("woff2");
+    font-weight:100 900; font-style:normal; font-display:swap;
+  }
+
   :root{
-    --bg:#f6f7f9; --panel:#fff; --text:#171a21; --muted:#5c6675;
-    --accent:#1f5fd0; --ok:#067647; --warn:#a15c07; --bad:#b42318;
-    --line:#e3e6ec; --line-strong:#7d8695; --raise:#eef2fb;
-    --t-h1:21px; --t-h2:17px; --t-body:15px; --t-meta:13px; --t-label:12px;
-    --mono: ui-monospace,SFMono-Regular,Menlo,monospace;
-    --sans: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --canvas:#fafafa; --panel:#ffffff;
+    --ink:#171717; --body:#4d4d4d; --mute:#707070;
+    --link:#0070f3; --error:#ee0000; --warning:#ab570a;
+    --hairline:#ebebeb; --control-line:#d4d4d4; --raise:#f5f5f5;
+
+    --t-h1:20px; --t-h2:16px; --t-body:14px; --t-meta:12px; --t-code:13px;
+    --sans:"Geist",system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
+    --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --r-sm:6px; --r-md:12px; --r-full:999px;
   }
   @media (prefers-color-scheme: dark){
     :root{
-      --bg:#0d0f13; --panel:#14171d; --text:#e7eaef; --muted:#9aa4b2;
-      --accent:#7aa7ff; --ok:#5ed6a4; --warn:#f0c05a; --bad:#ff8b80;
-      --line:#242936; --line-strong:#5d6678; --raise:#181c24;
+      --canvas:#000; --panel:#0a0a0a;
+      --ink:#ededed; --body:#a1a1a1; --mute:#8f8f8f;
+      --link:#52a8ff; --error:#ff6166; --warning:#f5a623;
+      --hairline:#1f1f1f; --control-line:#3f3f3f; --raise:#141414;
     }
   }
+
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);
-       font:var(--t-body)/1.5 var(--sans);-webkit-font-smoothing:antialiased}
-  .screen{border-bottom:1px solid var(--line)}
-  .screen-label{max-width:1120px;margin:0 auto;padding:20px 24px 0;
-    font:var(--t-label)/1.3 var(--sans);color:var(--muted);
+  body{margin:0;background:var(--canvas);color:var(--ink);
+       font:var(--t-body)/20px var(--sans);
+       -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+
+  .screen{border-bottom:1px solid var(--hairline)}
+  .screen-label{padding:20px 24px 0;font-family:var(--mono);
+    font-size:var(--t-meta);line-height:16px;font-weight:500;color:var(--mute);
     text-transform:uppercase;letter-spacing:.04em}
 
+  /* ── shell ─────────────────────────────────────────────── */
   .bar{display:flex;align-items:center;gap:12px;height:56px;padding:0 24px;
-       background:var(--panel);border-bottom:1px solid var(--line)}
-  .bar .brand{font-weight:600;color:var(--text);text-decoration:none}
-  .bar .crumb{color:var(--muted)}
-  .bar .crumb b{color:var(--text);font-weight:400}
+       background:var(--canvas);border-bottom:1px solid var(--hairline)}
+  .bar .brand{font-weight:600;font-size:var(--t-body);color:var(--ink);
+       text-decoration:none;letter-spacing:-.28px}
+  .bar .crumb{color:var(--mute);font-size:var(--t-body)}
+  .bar .crumb b{color:var(--ink);font-weight:400}
   .bar .spacer{flex:1}
-  .bar .ghost{background:none;border:0;color:var(--muted);font:inherit;
-    cursor:pointer;padding:6px 8px;border-radius:6px}
-  .bar .ghost:hover{color:var(--text);background:var(--raise)}
 
   main{max-width:1120px;margin:0 auto;padding:24px}
-  h1{font-size:var(--t-h1);line-height:1.3;margin:0 0 4px;font-weight:600}
-  .lede{color:var(--muted);font-size:var(--t-meta);margin:0}
+  h1{font-size:var(--t-h1);line-height:28px;letter-spacing:-.4px;
+     font-weight:600;margin:0 0 4px}
+  .lede{color:var(--body);font-size:var(--t-body);margin:0}
 
   .head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:20px}
-  .head .right{margin-left:auto;color:var(--muted);font-size:var(--t-meta)}
 
+  /* ── type helpers ──────────────────────────────────────── */
+  .eyebrow{font-family:var(--mono);font-size:var(--t-meta);line-height:16px;
+    font-weight:500;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+  .code{font-family:var(--mono);font-size:var(--t-code)}
+  .meta{font-size:var(--t-meta);line-height:16px;color:var(--body)}
+  .dim{color:var(--mute)}
+
+  /* ── table ─────────────────────────────────────────────── */
   table{width:100%;border-collapse:collapse;margin-top:16px;
         font-variant-numeric:tabular-nums}
-  th{font-size:var(--t-label);text-transform:uppercase;letter-spacing:.04em;
-     color:var(--muted);font-weight:600;text-align:left;padding:8px 12px;
-     border-bottom:1px solid var(--line)}
-  td{padding:8px 12px;border-bottom:1px solid var(--line);height:34px;
+  th{font-family:var(--mono);font-size:var(--t-meta);line-height:16px;font-weight:500;
+     text-transform:uppercase;letter-spacing:.04em;color:var(--mute);
+     text-align:left;padding:6px 12px;border-bottom:1px solid var(--hairline);
+     white-space:nowrap}
+  td{padding:6px 12px;border-bottom:1px solid var(--hairline);height:32px;
      vertical-align:middle}
   tbody tr:hover{background:var(--raise)}
-  td.host{font-family:var(--mono);font-size:14px}
-  td.host a{color:var(--text);text-decoration:none}
-  td.host a:hover{color:var(--accent)}
-  tr.attention td:first-child{box-shadow:inset 2px 0 0 var(--bad)}
-  .num{}
-  .dim{color:var(--muted)}
-  .mono{font-family:var(--mono);font-size:13px}
-  .meta{font-size:var(--t-meta)}
+  td.host a{font-family:var(--mono);font-size:var(--t-code);color:var(--ink);
+     text-decoration:none}
+  td.host a:hover{color:var(--link)}
+  tr.attention td:first-child{box-shadow:inset 2px 0 0 var(--error)}
+  .detail{font-size:var(--t-meta);line-height:16px;color:var(--body);margin-top:1px}
 
-  .pill{display:inline-block;padding:1px 8px;border-radius:999px;
-        border:1px solid currentColor;font-size:var(--t-label);line-height:1.6}
-  .pill.ok{color:var(--ok)} .pill.bad{color:var(--bad)}
-  .pill.warn{color:var(--warn)} .pill.neutral{color:var(--muted)}
+  /* ── status: colour only when something is wrong ───────── */
+  .st{font-family:var(--mono);font-size:var(--t-meta);line-height:16px;font-weight:500}
+  .st.ok{color:var(--ink)}          /* healthy is ink, not green, not blue */
+  .st.unknown{color:var(--mute)}
+  .st.warn{color:var(--warning)}
+  .st.bad{color:var(--error)}
 
-  .detail{font-size:var(--t-meta);margin-top:2px}
+  /* ── notice / empty ────────────────────────────────────── */
+  .notice{background:var(--panel);border:1px solid var(--hairline);
+    border-left:2px solid var(--warning);border-radius:var(--r-md);
+    padding:12px 16px;margin:16px 0;font-size:var(--t-body);color:var(--body)}
+  .notice.bad{border-left-color:var(--error)}
+  .notice b{color:var(--ink);font-weight:600}
+  .notice a{color:var(--link);text-decoration:none}
 
-  .notice{border-left:3px solid var(--warn);background:var(--panel);
-    padding:12px 16px;margin:16px 0;border-radius:0 8px 8px 0;
-    font-size:var(--t-meta)}
-  .notice.bad{border-color:var(--bad)}
-  .notice a{color:var(--accent);text-decoration:none}
-
-  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:20px 0 0}
-  .seg{display:flex;border:1px solid var(--line-strong);border-radius:8px;overflow:hidden}
-  .seg a{padding:7px 12px;color:var(--muted);text-decoration:none;font-size:var(--t-meta)}
-  .seg a.on{background:var(--raise);color:var(--text);font-weight:600}
-  .seg a+a{border-left:1px solid var(--line-strong)}
-  .search{flex:1;min-width:180px}
-  .search input{width:100%;height:40px;padding:0 12px;border-radius:8px;
-    border:1px solid var(--line-strong);background:var(--panel);color:var(--text);
-    font:var(--t-meta)/1 var(--sans)}
-  .search input::placeholder{color:var(--muted)}
-  .search input:focus{outline:2px solid var(--accent);outline-offset:2px;border-color:var(--accent)}
-
-  .older{display:block;text-align:right;margin-top:16px;font-size:var(--t-meta);
-    color:var(--accent);text-decoration:none}
-
-  details{margin-top:4px}
-  summary{cursor:pointer;color:var(--muted);font-size:var(--t-label)}
-  pre{margin:6px 0 0;padding:10px 12px;background:var(--bg);border:1px solid var(--line);
-      border-radius:8px;font:12px/1.5 var(--mono);overflow:auto;color:var(--muted)}
-
-  .meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
-      gap:16px 24px;padding:16px 0 0;border-top:1px solid var(--line)}
-  .meta-grid span{display:block;font-size:var(--t-label);text-transform:uppercase;
-      letter-spacing:.04em;color:var(--muted);margin-bottom:3px}
-  .meta-grid code{font-family:var(--mono);font-size:13px}
-
-  .empty{max-width:68ch;font-size:var(--t-meta);padding:4px 0}
-  .empty b{display:block;font-size:var(--t-body);font-weight:600;
-    color:var(--text);margin-bottom:2px}
-  .empty span{color:var(--muted)}
-  .empty a{color:var(--accent);text-decoration:none}
+  .empty{max-width:68ch;padding:4px 0}
+  .empty b{display:block;font-size:var(--t-body);font-weight:600;color:var(--ink)}
+  .empty span{display:block;font-size:var(--t-meta);line-height:16px;color:var(--body);margin-top:2px}
+  .empty a{color:var(--link);text-decoration:none}
   .empty.page{text-align:center;margin:64px auto;max-width:44ch}
   .empty.page a{white-space:nowrap}
 
-  .login{display:flex;justify-content:center;padding:56px 24px}
-  .login form{width:22rem;background:var(--panel);border:1px solid var(--line);
-    border-radius:12px;padding:24px}
-  .login h1{font-size:var(--t-h2);margin-bottom:16px}
-  label{display:block;font-size:var(--t-meta);color:var(--muted);margin:0 0 6px}
-  .login input{width:100%;height:40px;padding:0 12px;border-radius:8px;
-    border:1px solid var(--line-strong);background:transparent;color:var(--text);
-    font:inherit}
-  @media (prefers-color-scheme: dark){ .login input{background:var(--bg)} }
-  .login input:focus{outline:2px solid var(--accent);outline-offset:2px;border-color:var(--accent)}
-  .btn{margin-top:16px;width:100%;height:40px;border:0;border-radius:8px;
-    background:var(--accent);color:#fff;font:600 var(--t-body)/1 var(--sans);cursor:pointer}
-  @media (prefers-color-scheme: dark){ .btn{color:#0d0f13} }
-  .err{color:var(--bad);font-size:var(--t-meta);margin:12px 0 0}
+  /* ── site page meta ────────────────────────────────────── */
+  .meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+    gap:16px 24px;padding:16px 0 0;border-top:1px solid var(--hairline)}
+  .meta-grid code{display:block;font-family:var(--mono);font-size:var(--t-code);
+    color:var(--ink);margin-top:2px}
 
-  footer{max-width:1120px;margin:0 auto;padding:20px 24px 32px;
-    color:var(--muted);font-size:var(--t-label)}
+  /* ── toolbar ───────────────────────────────────────────── */
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:24px 0 0}
+  .seg{display:flex;border:1px solid var(--control-line);border-radius:var(--r-sm);
+    overflow:hidden;background:var(--panel)}
+  .seg a{padding:5px 10px;color:var(--body);text-decoration:none;
+    font-size:var(--t-meta);line-height:16px}
+  .seg a.on{background:var(--raise);color:var(--ink);font-weight:500}
+  .seg a+a{border-left:1px solid var(--control-line)}
+  .search{flex:1;min-width:180px}
+  .search input{width:100%;height:32px;padding:0 10px;border-radius:var(--r-sm);
+    border:1px solid var(--control-line);background:var(--panel);color:var(--ink);
+    font:var(--t-meta)/16px var(--sans)}
+  .search input::placeholder{color:var(--mute)}
+  .search input:focus{outline:2px solid var(--link);outline-offset:2px}
+  .older{display:block;text-align:right;margin-top:16px;font-size:var(--t-meta);
+    color:var(--link);text-decoration:none}
+
+  details{margin-top:2px}
+  summary{cursor:pointer;color:var(--mute);font-size:var(--t-meta);line-height:16px}
+  pre{margin:6px 0 0;padding:12px;background:var(--panel);
+      border:1px solid var(--hairline);border-radius:var(--r-sm);
+      font:var(--t-code)/20px var(--mono);color:var(--body);overflow:auto}
+
+  /* ── login ─────────────────────────────────────────────── */
+  .login{display:flex;justify-content:center;padding:64px 24px}
+  .login form{width:22rem;background:var(--panel);border:1px solid var(--hairline);
+    border-radius:var(--r-md);padding:24px}
+  .login h1{font-size:var(--t-h2);line-height:24px;letter-spacing:-.32px;margin-bottom:16px}
+  label{display:block;font-size:var(--t-meta);line-height:16px;color:var(--body);margin-bottom:6px}
+  .login input{width:100%;height:40px;padding:0 10px;border-radius:var(--r-sm);
+    border:1px solid var(--control-line);background:var(--panel);color:var(--ink);
+    font:var(--t-body)/20px var(--sans)}
+  .login input:focus{outline:2px solid var(--link);outline-offset:2px}
+  .btn{height:40px;padding:0 14px;border:0;border-radius:var(--r-sm);
+    background:var(--ink);color:var(--canvas);
+    font:500 var(--t-body)/20px var(--sans);cursor:pointer}
+  .btn:hover{opacity:.88}
+  .login .btn{width:100%;margin-top:16px}
+  .err{color:var(--error);font-size:var(--t-meta);line-height:16px;margin:12px 0 0}
+
+  /* the one square button in the bar */
+  .ghost{height:28px;padding:0 8px;background:var(--panel);color:var(--ink);
+    border:1px solid var(--hairline);border-radius:var(--r-sm);
+    font:500 var(--t-meta)/16px var(--sans);cursor:pointer}
+  .ghost:hover{background:var(--raise)}
+
+  footer{max-width:1120px;margin:0 auto;padding:24px;
+    color:var(--mute);font-size:var(--t-meta);line-height:16px}
 
   @media (max-width:720px){
     table,thead,tbody,tr,td{display:block}
     thead{display:none}
-    tr{border-bottom:1px solid var(--line);padding:10px 0}
-    td{border:0;padding:3px 12px;height:auto}
-    td[data-l]::before{content:attr(data-l) " ";color:var(--muted);
-      font-size:var(--t-label);text-transform:uppercase;letter-spacing:.04em}
+    tr{border-bottom:1px solid var(--hairline);padding:10px 0}
+    td{border:0;padding:2px 12px;height:auto}
+    td[data-l]::before{content:attr(data-l) " ";font-family:var(--mono);
+      font-size:var(--t-meta);text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
     tr.attention td:first-child{box-shadow:none}
-    tr.attention{padding-left:10px;box-shadow:inset 2px 0 0 var(--bad)}
+    tr.attention{box-shadow:inset 2px 0 0 var(--error)}
   }
 </style>
 </head>
@@ -160,34 +194,31 @@
   <div class="head">
     <div>
       <h1>Sites</h1>
-      <p class="lede">2 sites · <span style="color:var(--bad)">1 needs attention</span></p>
+      <p class="lede">2 sites · <span style="color:var(--error)">1 needs attention</span></p>
     </div>
   </div>
 
   <table>
     <colgroup><col><col style="width:24%"><col style="width:11%"><col style="width:16%"><col style="width:10%"></colgroup>
     <thead>
-      <tr>
-        <th>Host</th><th>Key</th><th>Sent</th>
-        <th>Last engine</th><th>Token</th>
-      </tr>
+      <tr><th>Host</th><th>Key</th><th>Sent</th><th>Last engine</th><th>Token</th></tr>
     </thead>
     <tbody>
       <tr>
         <td class="host" data-l="Host"><a href="#">example.com</a></td>
-        <td data-l="Key"><span class="pill ok">verified</span></td>
+        <td data-l="Key"><span class="st ok">verified</span></td>
         <td data-l="Sent">12 <span class="dim">· 7d</span></td>
-        <td data-l="Last engine"><span class="pill ok">202</span>
-          <span class="dim meta">3m ago</span></td>
-        <td class="mono dim" data-l="Token">•••8493</td>
+        <td data-l="Last engine"><span class="st ok">202</span>
+          <span class="meta dim">3m ago</span></td>
+        <td class="code dim" data-l="Token">•••8493</td>
       </tr>
       <tr class="attention">
         <td class="host" data-l="Host"><a href="#">shop.example.org</a></td>
-        <td data-l="Key"><span class="pill bad">failed</span>
+        <td data-l="Key"><span class="st bad">failed</span>
           <div class="detail">serves a page, not the key</div></td>
         <td data-l="Sent">0 <span class="dim">· 7d</span></td>
-        <td data-l="Last engine"><span class="dim">never</span></td>
-        <td class="mono dim" data-l="Token">•••1c07</td>
+        <td data-l="Last engine"><span class="st unknown">never</span></td>
+        <td class="code dim" data-l="Token">•••1c07</td>
       </tr>
     </tbody>
   </table>
@@ -209,24 +240,24 @@
   <div class="head">
     <div>
       <h1>example.com</h1>
-      <p class="lede"><span class="pill ok">verified</span>
-        last checked 3m ago</p>
+      <p class="lede"><span class="st ok">verified</span>
+        <span class="meta dim">last checked 3m ago</span></p>
     </div>
   </div>
 
   <div class="meta-grid">
-    <div><span>key file</span><code>https://example.com/&lt;key&gt;.txt</code></div>
-    <div><span>covers</span><code>/ — every path on this host</code></div>
-    <div><span>token</span><code>•••8493</code></div>
+    <div><span class="eyebrow">Key file</span>
+      <code>https://example.com/&lt;key&gt;.txt</code></div>
+    <div><span class="eyebrow">Covers</span>
+      <code>/ — every path on this host</code></div>
+    <div><span class="eyebrow">Token</span><code>•••8493</code></div>
   </div>
 
   <div class="toolbar">
     <div class="seg">
       <a href="#">24h</a><a href="#" class="on">7d</a><a href="#">30d</a><a href="#">all</a>
     </div>
-    <div class="seg">
-      <a href="#" class="on">all</a><a href="#">failures</a>
-    </div>
+    <div class="seg"><a href="#" class="on">all</a><a href="#">failures</a></div>
     <form class="search"><input type="search" aria-label="search urls" placeholder="search url…"></form>
   </div>
 
@@ -238,28 +269,27 @@
     <tbody>
       <tr>
         <td class="dim" data-l="When"><time>3m ago</time></td>
-        <td class="mono" data-l="URL">https://example.com/pricing</td>
-        <td data-l="Result"><span class="pill ok">202</span></td>
-        <td class="mono dim meta" data-l="From">172.71.154.89</td>
+        <td class="code" data-l="URL">https://example.com/pricing</td>
+        <td data-l="Result"><span class="st ok">202</span></td>
+        <td class="code dim" data-l="From">172.71.154.89</td>
       </tr>
       <tr>
         <td class="dim" data-l="When"><time>2h ago</time></td>
-        <td class="mono" data-l="URL">https://example.com/blog/new-post</td>
-        <td data-l="Result"><span class="pill bad">403</span>
-          <span class="meta dim">key rejected</span>
-          <details>
-            <summary>raw</summary>
+        <td class="code" data-l="URL">https://example.com/blog/new-post</td>
+        <td data-l="Result"><span class="st bad">403</span>
+          <span class="meta">key rejected</span>
+          <details><summary>raw</summary>
             <pre>{"errorCode":"UserForbiddedToAccessSite","message":"User is unauthorized…"}</pre>
           </details>
         </td>
-        <td class="mono dim meta" data-l="From">172.69.23.129</td>
+        <td class="code dim" data-l="From">172.69.23.129</td>
       </tr>
       <tr>
         <td class="dim" data-l="When"><time>5h ago</time></td>
-        <td class="mono" data-l="URL">https://example.com/changelog</td>
-        <td data-l="Result"><span class="pill warn">429</span>
-          <span class="meta dim">throttled · retry in 60s</span></td>
-        <td class="mono dim meta" data-l="From">162.158.167.92</td>
+        <td class="code" data-l="URL">https://example.com/changelog</td>
+        <td data-l="Result"><span class="st warn">429</span>
+          <span class="meta">throttled · retry in 60s</span></td>
+        <td class="code dim" data-l="From">162.158.167.92</td>
       </tr>
     </tbody>
   </table>
@@ -275,7 +305,7 @@
   <form>
     <h1>Sign in</h1>
     <label for="pw">Password</label>
-    <input id="pw" type="password" value="hunter2hunter2">
+    <input id="pw" type="password" value="{{SECRET_u5bnsjpm}}">
     <button class="btn" type="submit">Sign in</button>
     <p class="err">wrong password</p>
   </form>
@@ -292,22 +322,21 @@
 </div>
 <main>
   <div class="head"><div><h1>States</h1>
-    <p class="lede">three kinds of “nothing here”, and one error page</p></div></div>
+    <p class="lede">three kinds of “nothing here”, one error page</p></div></div>
 
   <div class="notice">
-    <b>History is off.</b> Set <code class="mono">db_path</code> in the config to
+    <b>History is off.</b> Set <code class="code">db_path</code> in the config to
     record what is sent. <a href="#">What this changes</a>
   </div>
 
   <div class="notice bad">
-    <b>export.example.net is not configured any more.</b>
-    <a href="#">Back to sites</a>
+    <b>export.example.net is not configured any more.</b> <a href="#">Back to sites</a>
   </div>
 
   <p></p>
   <div class="empty">
     <b>Nothing submitted yet</b>
-    <span>Send a URL with <code class="mono">/submit</code> and it appears here.</span>
+    <span>Send a URL with <code class="code">/submit</code> and it appears here.</span>
   </div>
 
   <p></p>
@@ -316,7 +345,6 @@
     <span><a href="#">Clear the filter</a></span>
   </div>
 
-  <p></p>
   <div class="empty page">
     <b>Page not found</b>
     <span>That address is not part of this panel.</span>
