@@ -521,6 +521,11 @@ release script reads. `scripts/compose-smoke.sh` is the only test that sees the
 assembled container, and it exists for the failure the unit tests cannot reach:
 a container that builds, starts, and is unreachable from the host.
 
+`docs/API.md` is the HTTP contract. `docs/UI.md` is the design contract for the
+web panel - what it is for, its tokens and components, and the rules that are
+checked by tests - and `docs/ui-mockup.html` is a static sample of it to read the
+design as a whole, not something the panel serves.
+
 ## Releasing
 
 Tag-driven, and the tag is the only trigger: `git tag v0.2.1 && git push origin
