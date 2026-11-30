@@ -4,3 +4,7 @@ dist/
 data/
 config.yaml
 *.db
+
+# The <key>.txt files `crawlping init` and `site add` write beside the config.
+# A 32- or 64-character hex name is a key file, and a key file is never source.
+[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*.txt
