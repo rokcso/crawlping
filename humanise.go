@@ -20,6 +20,92 @@ import (
 	"time"
 )
 
+// statusWord is the verdict a row shows first: the scan is the word, the code is
+// the diagnosis, the clause is the reason.
+//
+// There are four words because a scan reads shapes, not sentences, and because
+// four outcomes need four different responses from the operator: the batch was
+// taken, the engine told us to come back later, the engine said no, or nothing
+// came back at all. Throttling is its own word and not a kind of refusal - "retry
+// in a minute" and "this will never work" are the two most different answers a
+// panel can give, and 429 and 503 both say the first.
+//
+// The reason decides whether the batch was accepted, and the status only decides
+// which non-accepted word it gets. That is not a preference: every count in the
+// panel - the readouts, the chart's two segments, the failed/healthy split - is
+// built on the ledger's own test, "a row is accepted when its reason is empty". If
+// the word were chosen by status alone, a 301 that carried reasonEngineRejected
+// would read "no answer" above the clause "engine refused it" while the readout
+// counted it refused: three opinions about one row. So a non-empty reason that is
+// not throttling is a refusal, whatever the number says.
+//
+// A status of zero is the exception, and it comes first: nothing came back at all,
+// so there is no verdict to have been refused. "no answer" is the honest word and
+// the panel never prints the 0 itself, because a fabricated code is worse than a
+// missing one. Throttling keeps its own word because "retry in a minute" and "this
+// will never work" are the two most different answers a panel can give - and a 429
+// that carried a reason is still throttling, not a refusal.
+//
+// The reason is tested before the success codes, and that order is the whole point.
+// A row is accepted exactly when its reason is empty - that is the test the readouts
+// count with - so a 200 that somehow carries a reason is printed as refused rather
+// than as accepted. The ledger only writes that combination from a hand-edited or
+// older-schema row, and a word that agrees with the count and the row's own edge is
+// worth more than one that trusts the number.
+func statusWord(status int, reason string) string {
+	switch {
+	case status == 0:
+		// Not a status the engine sent: nothing was asked, or nothing landed.
+		return "no answer"
+	case status == http.StatusTooManyRequests, status == http.StatusServiceUnavailable:
+		return "throttled"
+	case reason != "":
+		// The ledger's own record that the engine did not take this batch. A 3xx, an odd
+		// 2xx, or a 200 carrying a reason lands here, which is what keeps the word and
+		// the counts from disagreeing.
+		return "refused"
+	case status == http.StatusOK, status == http.StatusAccepted:
+		return "accepted"
+	case status >= 400:
+		return "refused"
+	}
+
+	// A 1xx, 3xx or 2xx that is not 200 or 202 and carried no reason: a status this
+	// table does not cover, with nothing recorded to say what it meant. "no answer"
+	// is the only word that is not a guess.
+	return "no answer"
+}
+
+// keyStateWord is the panel's word for a key state. The ledger says "pending"
+// because that is what the check is; the panel says "unverified" because that is
+// what is known about the site, which is nothing either way.
+//
+// "checking" was the obvious word and it was a lie. It promises an answer that is
+// still coming, and most of the states behind keyStatePending are not that: the
+// origin was unreachable, the request timed out, the check was cut short, the
+// engine answered 202 and never came back. A row reading "checking" above "could
+// not be fetched" describes a future that is not going to arrive. "unverified" is
+// true of both cases - a check in flight, and a check that returned nothing - and
+// it promises nothing, which is the only thing this function may do: name what is
+// known without implying progress the instance cannot guarantee.
+//
+// The fallback is the same word rather than the stored value: a state this build
+// does not know is a state it cannot describe, so the panel says the only thing
+// that is true of a key nobody has proven either way. Passing the stored value
+// through would put an internal word on the page - "pending" reads as work in
+// progress to the ledger and as nothing at all to an operator - which is the bug
+// this function exists to prevent.
+func keyStateWord(state keyState) string {
+	switch state {
+	case keyStateVerified:
+		return "verified"
+	case keyStateFailed:
+		return "failed"
+	}
+
+	return "unverified"
+}
+
 // engineClause explains a submission's outcome in one clause.
 //
 // It is given the reason and the engine's status because either alone is
@@ -27,6 +113,24 @@ import (
 // reasonRateLimited with 429 is the engine refusing our frequency, and reason is
 // empty for an accepted batch with 200 or 202.
 func engineClause(reason string, engineStatus int) string {
+	// A status of zero is not a verdict: the engine was never asked, or the request
+	// never landed. The word above the clause already says "no answer", so a clause
+	// here can only say it a second time - reasonEngineError's "engine did not
+	// answer" did exactly that, and printed the same fact twice in one cell. What
+	// actually happened is kept in the result's own detail, which the panel puts
+	// behind <details>.
+	//
+	// Nothing the panel prints is lost to this: a batch this instance refused itself
+	// carries no engine status, and the ledger only records rows an engine answered
+	// (see the EngineStatus test before ledger.record), so no ledger row ever reaches
+	// this line with a 0. A locally refused result keeps its explanation in its own
+	// Detail, which engineDetailHuman prints for exactly that case; the clauses below
+	// stay mapped because the vocabulary is a property of the reason list, and a
+	// reason with no words is one this file has forgotten.
+	if engineStatus == 0 {
+		return ""
+	}
+
 	switch reason {
 	case reasonAccepted:
 		if engineStatus == http.StatusAccepted {
@@ -43,7 +147,10 @@ func engineClause(reason string, engineStatus int) string {
 	case reasonOutOfKeyScope:
 		return "outside the key's directory"
 	case reasonRateLimited:
-		return "engine is throttling this ip"
+		// "address", not "ip": docs/UI.md prints this row as "the engine is
+		// throttling this address", and the panel speaks the plainer word - the
+		// operator reading it is not necessarily the person who wrote the config.
+		return "engine is throttling this address"
 	case reasonEngineRejected:
 		return "engine refused it"
 	case reasonEngineError:
@@ -169,11 +276,18 @@ func jsonMessage(body string) string {
 	return ""
 }
 
-// ageForHumans renders a timestamp the way an operator says it out loud, and
-// falls back to the date once "ago" stops being useful.
+// ageForHumans renders a timestamp the way an operator says it out loud.
 //
-// The exact value is never lost: the template puts it in the title and the
-// datetime attribute of the same element.
+// It never returns a date, at any age. The panel shows one form for one fact - "3w
+// ago" in a readout, in a table cell and in the rail - because the same timestamp
+// written two ways on two screens reads as two facts, and because a date at readout
+// size is wide enough to wrap a 26px value inside a half-width cell at 390px. The
+// exact value is never lost: every caller puts the absolute in the element's title,
+// and the tables put it in the datetime attribute as well.
+//
+// The units stop at years rather than falling back to a date once "ago" stops being
+// useful - the reason the fallback existed is that "412d ago" is unreadable, and
+// "1y ago" is the short form of the same fact.
 func ageForHumans(at, now time.Time) string {
 	if at.IsZero() {
 		return "never"
@@ -195,9 +309,24 @@ func ageForHumans(at, now time.Time) string {
 		return fmt.Sprintf("%dh ago", int(delta.Hours()))
 	case delta < 7*24*time.Hour:
 		return fmt.Sprintf("%dd ago", int(delta.Hours()/24))
+	case delta < 28*24*time.Hour:
+		return fmt.Sprintf("%dw ago", int(delta.Hours()/(24*7)))
+	case delta < 365*24*time.Hour:
+		// Months are counted in thirties because that is what the word means to a
+		// reader; the floor keeps the first month from reading "0mo".
+		months := int(delta.Hours() / (24 * 30))
+		if months < 1 {
+			months = 1
+		}
+		return fmt.Sprintf("%dmo ago", months)
 	}
 
-	return at.UTC().Format("2006-01-02")
+	years := int(delta.Hours() / (24 * 365))
+	if years < 1 {
+		years = 1
+	}
+
+	return fmt.Sprintf("%dy ago", years)
 }
 
 // keyClause turns the error a key-file check stored into one clause.

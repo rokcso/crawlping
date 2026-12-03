@@ -29,38 +29,61 @@ Five rules, and they are the whole convention:
 
 ### Added
 
-- **The panel is now built to a written design contract.** `docs/UI.md` derives it
-  from the Geist system in `docs/DESIGN-vercel.md` and records where it diverges
-  and why; `docs/ui-mockup.html` is a static sample of all of it.
+- **The panel is a console now, built to a written design contract.** `docs/UI.md`
+  derives it from the Geist system in `docs/DESIGN-vercel.md`, records where it
+  diverges and why, and is the authority the stylesheet and the tests both read.
 
-  The sites page gains a summary line (`2 sites · 1 needs attention`), a count
-  that names its window (`12 · 7d`) and relative timestamps. The site page gains a
-  header block naming the key file and what it covers, and a toolbar: a time range,
-  an all/failures filter and a URL search, all as plain links and a form so the
-  whole page works without JavaScript and every view is bookmarkable. History now
-  pages with `?before=`.
+  A fixed left rail lists every configured site with a status dot, the host and its
+  seven-day count, so switching sites stops meaning a trip back to `/admin/sites`.
+  The panel no longer has a page with a three-row table floating in an empty column
+  and no time axis anywhere.
 
-  Engine refusals are turned into a clause - `key file refused`, `engine is
-  throttling this ip`, `awaiting key check` - with the raw payload behind
-  `<details>`. The panel used to print the engine's JSON into the table cell,
-  which was the one thing a diagnostic console cannot do. Key-file errors are
-  summarised the same way, so `could not be fetched` replaces an error chain that
-  used to truncate mid-URL.
+  Every page opens with four readouts - sites, needs attention, sent 30d, refused
+  30d on the overview; sent, accepted, refused and last success on a site - and
+  every number that is counted over a period names it, where the old page printed
+  `11` and left the period to the reader. Last success is the one that carries no
+  window, on purpose.
 
-  404 and 500 now render in the panel's own shell rather than as bare text, the
-  footer carries the version and endpoint on every page, and a skip link is the
-  first focusable element.
+  Thirty days of activity are drawn as one bar per day: accepted in ink, the
+  refused portion stacked above it in red, and a 2px stub for a day with nothing,
+  so quiet is distinguishable from unknown. Each bar names its own counts on hover
+  (`14 Nov · 6 accepted · 2 refused`); there is no charting library and nothing to
+  load.
 
-  The stylesheet is rewritten on the reference's tokens, with Geist Sans and Geist
-  Mono self-hosted as 140 KB of variable woff2 (SIL OFL 1.1, licence beside them).
-  Colour now appears only when something is wrong: a healthy key is plain ink, so
-  the scan is "nothing coloured means fine".
+  The panel prints words instead of codes. `accepted`, `refused 403` with `key file
+  refused` beneath it, `throttled`, and `no answer` where a row carries a status of
+  0 - never the number. `pending` is gone from the page: a key nobody has proven
+  either way says `unverified`, which is true while a check is in flight and after
+  it comes back with nothing, and a key file that cannot be fetched says so in a
+  clause instead of an error chain truncated mid-URL.
 
-  Four new tests hold the contract: the palette's contrast is recomputed from
-  `app.css`, every `hx-` element is required to have a no-JavaScript fallback,
-  engine details and key errors must humanise, and the shell must populate its
-  footer on every page. The contrast test earned its keep immediately by finding
-  two reference colours that do not clear 4.5:1 on the canvas they are used on.
+  Filters are named for the choice - `Window: 24h / 7d / 30d / All`, `Show: All /
+  Failures` - each group labelled, each chip a real link. Every view has its own
+  address, the current chip is marked, and the URL search is a form that works with
+  nothing else loaded. A raised row carries a left edge in the verdict's own colour -
+  red for a refusal, amber for throttling - so a scan does not depend on colour
+  alone, and the edge can never contradict the word beside it.
+
+  **The panel ships no JavaScript at all.** htmx is gone - 48 KiB for one sign-out
+  button - so sign-out is an ordinary form post, and the CSP no longer needs a
+  `script-src`: it is `default-src 'none'` plus the stylesheet, the self-hosted
+  fonts and form posts. The panel is the thing you open when something else is
+  broken, and there is nothing left in it that can fail to load.
+
+  The token mask moved to the site page, behind a disclosure: it was the one fact
+  in the overview table that nobody reads twice. The stylesheet is rewritten on the
+  contract's tokens with Geist Sans and Geist Mono self-hosted as 140 KB of
+  variable woff2 (SIL OFL 1.1, licence beside them). Colour appears only when
+  something is wrong - an accepted submission is grey and a healthy key is plain
+  ink - with one exception, a verified key, which is the panel's only good news.
+
+  404s render in the panel's own shell rather than as bare text - an unknown host, an
+  unknown address under `/admin`, and a page that failed to render all answer with
+  the rail, a title and a way back - and the skip link is the first focusable element
+  on every page. The tests recompute the palette's contrast from `app.css`, and render
+  the pages to assert the rail, the readouts, the chart's geometry, the filter links
+  and the honest status words.
+
 - **A read-only web panel, on its own listener.** `admin_listen` serves three
   pages: the configured sites with each one's key state and submission totals, one
   site's recent submissions, and a login. It changes nothing yet - adding sites and
@@ -81,9 +104,8 @@ Five rules, and they are the whole convention:
   Sessions are `HttpOnly`, `SameSite=Strict` and signed with a key in the ledger's
   database, so a restart does not log you out and a password change does - the key
   is rotated by `admin set-password`, which is why that command asks for a restart.
-  Every unsafe request is checked against `Origin` and a per-session token. The
-  pages carry a CSP with no `unsafe-eval`: the templates avoid the three htmx
-  features that need it, and a test fails if one is ever added.
+  Every unsafe request is checked against `Origin` and a per-session token, and the
+  pages carry a CSP with no `unsafe-inline` and no script at all.
 
   `admin_listen` requires `db_path`, because the panel keeps its password hash and
   session key there rather than in `config.yaml` - which is the file holding every

@@ -1,16 +1,117 @@
 {{/*
-  Shared by every signed-in page. htmx posts it and takes the HX-Redirect the
-  handler answers, so the button works with the script off as well: without htmx
-  the form is an ordinary POST and the handler redirects the same way.
+  The left rail: the brand, "All sites", one entry per configured host, and a foot
+  holding the engine and the only form in the panel.
+
+  It is a nav and not decoration. With three sites it is the fastest way to switch;
+  with thirty it is the only way, and the previous layout made every switch a trip
+  back to /admin/sites. The dot carries the key state as an aria-label rather than
+  as colour alone, so the rail says the same thing to a screen reader as to a scan.
+
+  Sign out is an ordinary form post now. It was the only reason htmx was in the
+  build - 48 KiB of JavaScript to save a page load - and the handler simply
+  redirects, which it always did for a browser without the script.
 */}}
-{{define "bar"}}
-<header class="bar">
-  <a class="brand" href="/admin/sites">crawlping</a>
-  {{if eq .Page "history"}}<span class="crumb">› <b>{{.Host}}</b></span>{{end}}
-  <span class="spacer"></span>
-  <form method="post" action="/admin/logout" class="inline" hx-post="/admin/logout" hx-swap="none">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <button type="submit" class="btn ghost sm">Sign out</button>
-  </form>
-</header>
+{{define "rail"}}
+<aside class="rail">
+  <a class="rail-brand" href="/admin/sites">crawlping</a>
+  {{/* The window the rail's counts cover, said once and visibly, rather than in a
+       tooltip on every row: one label for the group beats a tooltip per number. */}}
+  <p class="rail-eyebrow">Sites · 7d</p>
+  <nav class="rail-nav" aria-label="Sites">
+    <a class="rail-item{{if not .Rail.Current}} current{{end}}" href="/admin/sites"{{if not .Rail.Current}} aria-current="true"{{end}}>
+      <span class="rail-label">All sites</span>
+      <span class="rail-count">{{.Sites}}</span>
+    </a>
+    {{range .Rail.Entries}}
+    <a class="rail-item{{if .Current}} current{{end}}" href="/admin/sites/{{.Host}}"{{if .Current}} aria-current="true"{{end}}>
+      <span class="dot {{.DotTone}}" role="img" aria-label="{{.KeyWord}}"></span>
+      <span class="rail-host">{{.Host}}</span>
+      {{if .Counted}}<span class="rail-count">{{.Sends}}</span>{{end}}
+    </a>
+    {{end}}
+  </nav>
+  <footer class="rail-foot">
+    <span class="rail-endpoint">endpoint {{.Endpoint}}</span>
+    <span class="rail-version">crawlping {{.Version}}</span>
+    <form method="post" action="/admin/logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="btn ghost sm">Sign out</button>
+    </form>
+  </footer>
+</aside>
+{{end}}
+
+{{/* The login shell's footer. It carries the same three facts the rail's foot
+     does, because the page a signed-out reader sees should still say which engine
+     and which version it is looking at. */}}
+{{define "foot"}}
+<footer class="foot">
+  <span>crawlping {{.Version}}</span>
+  <span>{{.Sites}} {{if eq .Sites 1}}site{{else}}sites{{end}}</span>
+  <span>endpoint {{.Endpoint}}</span>
+</footer>
+{{end}}
+
+{{/*
+  The strip of four readouts. Both pages open with one, because "is anything
+  wrong" and "how much is happening" are numbers before they are rows, and the
+  previous layout answered them with a single sentence above a table.
+
+  Every value carries the window it counts over - "SENT 30D", not "SENT" - since a
+  number without a period answers a question nobody asked. No value is ever a bare
+  0 standing in for "unknown": an unreadable ledger prints —, which is a different
+  statement from "nothing was sent" and the only one that is true.
+*/}}
+{{define "readouts"}}
+<section class="readouts" aria-label="Readouts">
+  {{range .Readouts}}
+  <div class="readout">
+    <span class="eyebrow">{{.Label}}{{if .Window}} {{.Window}}{{end}}</span>
+    <span class="readout-value{{if .Tone}} {{.Tone}}{{end}}"{{if .Title}} title="{{.Title}}"{{end}}>{{.Value}}</span>
+  </div>
+  {{end}}
+</section>
+{{end}}
+
+{{/*
+  The activity chart: one bar per day for thirty days, accepted volume in ink with
+  the refused portion stacked above it in --bad, and a 2px hairline stub for a day
+  with nothing.
+
+  It is inline SVG with geometry attributes only. A <rect>'s x/y/width/height are
+  not a style attribute, so they survive the CSP that has no 'unsafe-inline' - the
+  same policy that silently dropped the previous layout's inline column widths.
+  Each bar carries a <title>, so the chart explains itself on hover without a line
+  of JavaScript, and the <svg> carries an aria-label summarising the whole series
+  for a reader who cannot hover.
+
+  A nil chart draws nothing at all. Thirty empty bars would assert "nothing was
+  sent for a month", and an instance with no ledger has no basis for that claim.
+*/}}
+{{define "chart"}}
+{{with .Chart}}
+<div class="chart">
+  <svg viewBox="0 0 720 80" role="img" aria-label="{{.Label}}">
+    {{/* One <g> per day and one <title> in it: two segments of a day are one day,
+         and a title on each rect had a two-segment day announced twice. The title on
+         the group is what a hover over either segment shows. */}}
+    {{range .Bars}}
+    <g class="day">
+      <title>{{.Title}}</title>
+      {{if or .Stub .AcceptedH}}<rect class="bar{{if .Stub}} stub{{end}}" x="{{.X}}" y="{{.AcceptedY}}" width="{{.Width}}" height="{{.AcceptedH}}"/>{{end}}
+      {{if .RefusedH}}<rect class="bar refused" x="{{.X}}" y="{{.RefusedY}}" width="{{.Width}}" height="{{.RefusedH}}"/>{{end}}
+    </g>
+    {{end}}
+  </svg>
+  <p class="chart-legend">
+    <span class="swatch"></span> accepted
+    <span class="swatch bad"></span> refused
+    {{/* The scale, in one clause: a bar normalised to an unnamed maximum says
+         "tallest" and never "how many", so the busiest day is printed beside the
+         bars it scales. Omitted when the month is empty - "busiest day 0" would be
+         a scale for a chart with nothing to scale. */}}
+    <span class="chart-window">{{with .Peak}}busiest day {{.}} · {{end}}thirty days</span>
+  </p>
+</div>
+{{end}}
 {{end}}

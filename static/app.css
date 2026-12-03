@@ -1,16 +1,25 @@
-/* The panel's whole visual system.
+/* The panel's whole visual system, written from docs/UI.md.
  *
- * Derived from docs/DESIGN-vercel.md - the Geist system - and narrowed to what a
- * diagnostic console needs. docs/UI.md records every token, and the divergences
- * from the reference with their reasons. Two of those matter when reading this
- * file:
+ * The document is the authority and this file is its transcription: the colour
+ * table, the type scale and the geometry are the measured values it gives, and
+ * TestAdminPaletteHasContrast recomputes every ratio from this file so a "nicer"
+ * hex is a red build. Three rules shape everything below.
  *
- *   - Colour appears only when something is wrong. Healthy is --ink, unknown is
- *     --mute, and --error/--warning are the only chromatic values on a page.
- *   - --hairline is decoration and never bounds a control; --control-line does.
+ *   - Monochrome, with colour reserved for failure. Ink is the interactive colour:
+ *     links are ink and underlined on hover, no page has a brand accent, and an
+ *     accepted submission is --mute rather than green. The one exception is --ok,
+ *     which is a verified key and the panel's only good news.
+ *   - Depth is a hairline and one step of surface elevation, never a shadow.
+ *     --line separates and closes; --control bounds a control, because a hairline
+ *     that faint can never be the only thing telling an operator where an input
+ *     ends.
+ *   - Density over air. 13-14px, 40px rows, no padding that earns nothing. The
+ *     previous build's airiness is what made it read as unfinished.
  *
- * The contrast of every pair below is recomputed from this file by
- * TestAdminPaletteHasContrast, so a "nicer" hex that fails is a red build.
+ * Nothing here is applied from a style attribute anywhere: the CSP has no
+ * 'unsafe-inline', so an inline style is silently dropped. That is how the
+ * previous column widths broke, and it is why the chart's geometry lives in SVG
+ * attributes and every width in this file is a class.
  */
 
 @font-face {
@@ -28,443 +37,887 @@
   font-display: swap;
 }
 
-:root {
-  --canvas: #fafafa;
-  --panel: #ffffff;
-  --ink: #171717;
-  --body: #4d4d4d;
-  --mute: #707070;
-  --link: #0064dd;
-  --error: #e00000;
-  --warning: #ab570a;
-  --hairline: #ebebeb;
-  --control-line: #d4d4d4;
-  --raise: #f5f5f5;
+/* ── tokens ────────────────────────────────────────────────────────── */
 
-  --t-h1: 20px;
-  --t-h2: 16px;
-  --t-body: 14px;
-  --t-meta: 12px;
-  --t-code: 13px;
+:root {
+  --canvas: #f6f6f7;
+  --panel: #ffffff;
+  --well: #fafafa;
+  --raise: #f2f2f3;
+  --ink: #111113;
+  --body: #55555c;
+  --mute: #6c6c74;
+  --line: #e4e4e7;
+  --control: #8b8b95;
+  --ok: #197a45;
+  --warn: #9a5b06;
+  --bad: #c81e1e;
+
+  /* Sizes and their line heights are one token each, because docs/UI.md states
+     them as one pair and the pair is what every rule below uses in the `font`
+     shorthand. --fs-micro is the eyebrow scale; --fs-data is every cell holding
+     data. */
+  --fs-readout: 26px/32px;
+  --fs-h1: 19px/26px;
+  --fs-h2: 14px/20px;
+  --fs-body: 14px/21px;
+  --fs-small: 12px/17px;
+  --fs-micro: 11px/15px;
+  --fs-data: 13px/18px;
 
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
   --s4: 16px;
-  --s5: 24px;
-  --s6: 32px;
+  --s5: 20px;
+  --s6: 24px;
+  --s7: 32px;
+  --s8: 40px;
 
   --r-sm: 6px;
-  --r-md: 12px;
-  --r-full: 999px;
+  --r-md: 10px;
+  --r-lg: 14px;
 
   --sans: "Geist", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
   --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Geometry that is not a token in the document but is geometry, not decoration:
+     the rail is fixed and the content pane is capped, so a 1440px window does not
+     put a three-row table in a 1120px column with 400px of nothing under it. */
+  --rail: 248px;
+  --content: 1080px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #000000;
-    --panel: #0a0a0a;
-    --ink: #ededed;
-    --body: #a1a1a1;
-    --mute: #8f8f8f;
-    --link: #52a8ff;
-    --error: #ff6166;
-    --warning: #f5a623;
-    --hairline: #1f1f1f;
-    --control-line: #3f3f3f;
-    --raise: #141414;
+    --canvas: #08080a;
+    --panel: #121215;
+    --well: #17171a;
+    --raise: #1c1c20;
+    --ink: #f5f5f6;
+    --body: #a8a8b2;
+    --mute: #86868f;
+    --line: #26262b;
+    --control: #686873;
+    --ok: #56d18d;
+    --warn: #e3a54e;
+    --bad: #ff7272;
   }
 }
 
+/* ── base ──────────────────────────────────────────────────────────── */
+
 * { box-sizing: border-box; }
 
+/* Two columns: the rail, then whatever the page is. A row gap is never used, so
+   the rail's own border is the only line between them. */
 body {
   margin: 0;
   min-height: 100vh;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  align-items: start;
   background: var(--canvas);
-  color: var(--ink);
-  font: var(--t-body)/20px var(--sans);
+  color: var(--body);
+  font: 400 var(--fs-body) var(--sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-/* The content takes the slack, so the footer sits at the bottom of the window on
-   a page with two rows instead of floating in the middle of it. */
-main { flex: 1 0 auto; }
+/* The login page has no rail, so it is one column with the footer at the bottom
+   of the window instead of at the end of the content. align-items is restated
+   because the grid above sets `start`, which in a column flex box means "hug the
+   left edge" - the first draft centred nothing and sat the card in the corner. */
+body.solo {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
 
-a { color: var(--link); text-decoration: none; }
+a { color: var(--ink); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* The first focusable element. Off-screen until it is focused, then a real
-   button in the corner - not a hidden one that traps a keyboard user. */
+/* The first focusable element, and a real button once focused - not something
+   that traps a keyboard user in an invisible control. */
 .skip {
   position: absolute;
   left: -9999px;
   top: var(--s2);
+  z-index: 10;
   padding: var(--s2) var(--s3);
   background: var(--panel);
-  border: 1px solid var(--control-line);
+  border: 1px solid var(--control);
   border-radius: var(--r-sm);
-  z-index: 10;
+  color: var(--ink);
+  font: 400 var(--fs-body) var(--sans);
 }
 .skip:focus { left: var(--s2); }
 
 :focus-visible {
-  outline: 2px solid var(--link);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 
-/* ── shell ─────────────────────────────────────────────────────────── */
+h1 {
+  margin: 0;
+  color: var(--ink);
+  font: 600 var(--fs-h1) var(--sans);
+  letter-spacing: -0.015em;
+  /* The host is the one string on the page this instance does not control: a legal
+     punycode label can be 61 characters with nowhere to break. It wraps rather than
+     widening the pane and scrolling the page sideways - the title is the answer to
+     "where am I", so it is never the thing that gets clipped. */
+  overflow-wrap: anywhere;
+}
 
-.bar {
+/* ── rail ──────────────────────────────────────────────────────────── */
+
+/* Sticky rather than fixed: the rail is a grid column, so it keeps its own width,
+   and a page taller than the window scrolls the content while the site list stays
+   where the hand expects it.
+
+   The rail never grows past the window, whatever the site count. brand, eyebrow and
+   foot are fixed-size rows and the list between them is the only thing that flexes,
+   so 3 sites and 30 sites both keep the sign-out button on screen. Without
+   min-height: 0 the list refuses to shrink below its content, pushes the foot 367px
+   under the fold at 30 sites, and the rail's one promise - that it is always
+   available - stops being true exactly when there are enough sites to need it. */
+.rail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+  height: 100vh;
+  overflow: hidden;
+  padding: var(--s5) var(--s3);
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.rail > .rail-brand,
+.rail > .rail-eyebrow,
+.rail > .rail-foot { flex: 0 0 auto; }
+
+.rail-brand {
+  padding: 0 var(--s2);
+  color: var(--ink);
+  font: 600 var(--fs-h2) var(--sans);
+  letter-spacing: -0.01em;
+}
+.rail-brand:hover { text-decoration: none; }
+
+/* The window the rail counts over, said once above the list. It is the group's
+   label, not a caption on each row: one visible label beats a tooltip per number. */
+.rail-eyebrow {
+  margin: 0;
+  padding: 0 var(--s2);
+  color: var(--mute);
+  font: 500 var(--fs-micro) var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 calc(-1 * var(--s1));
+  /* The only part of the rail that scrolls. min-height: 0 is what allows a flex
+     child to shrink below its content; the padding gives the scrollbar room so a
+     row's hover background is not clipped against it. */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--s1);
+  scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
+  /* The list fills the rail, so a short list leaves this fade over empty space and
+     it is invisible; a long list fades its last visible row, which is the difference
+     between "the list ends here" and "there is more below". macOS draws overlay
+     scrollbars only while scrolling, so without this a 30-site rail looks complete. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+}
+
+.rail-item {
   display: flex;
   align-items: center;
-  gap: var(--s3);
-  height: 56px;
-  padding: 0 var(--s5);
-  border-bottom: 1px solid var(--hairline);
+  gap: var(--s2);
+  height: 32px;
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+  color: var(--body);
+  font: 400 var(--fs-body) var(--sans);
 }
-.bar .brand {
-  color: var(--ink);
-  font-weight: 600;
-  letter-spacing: -0.28px;
-}
-.bar .brand:hover { text-decoration: none; }
-.bar .crumb { color: var(--mute); }
-.bar .crumb b { color: var(--ink); font-weight: 400; }
-.bar .spacer { flex: 1; }
-.inline { display: inline; margin: 0; }
+.rail-item:hover { background: var(--raise); text-decoration: none; }
+.rail-item.current { background: var(--raise); color: var(--ink); }
 
-main {
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: var(--s5);
+/* min-width: 0 is what lets a flex child shrink below its content: without it the
+   ellipsis below never happens and a long host pushes the count out of the rail. */
+.rail-item .rail-label,
+.rail-item .rail-host {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-
-footer {
-  flex: 0 0 auto;
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: var(--s5);
-  display: flex;
-  gap: var(--s3);
-  flex-wrap: wrap;
+.rail-item .rail-host { font: 400 var(--fs-data) var(--mono); }
+.rail-item .rail-count {
+  margin-left: auto;
   color: var(--mute);
-  font-size: var(--t-meta);
+  font: 400 var(--fs-small) var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
-h1 {
-  margin: 0 0 var(--s1);
-  font-size: var(--t-h1);
-  line-height: 28px;
-  letter-spacing: -0.4px;
-  font-weight: 600;
-}
-.lede { margin: 0; color: var(--body); }
-.head {
+.rail-foot {
   display: flex;
-  align-items: baseline;
-  gap: var(--s3);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  margin-top: auto;
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+  color: var(--mute);
+  font: 400 var(--fs-small) var(--sans);
+}
+.rail-foot form { margin: 0; }
+
+.foot {
+  display: flex;
   flex-wrap: wrap;
-  margin-bottom: var(--s4);
+  gap: var(--s3);
+  padding: var(--s5) var(--s8);
+  color: var(--mute);
+  font: 400 var(--fs-small) var(--sans);
+}
+
+/* ── content pane ──────────────────────────────────────────────────── */
+
+/* Left-aligned in its pane, not centred: the rail is the left edge, and centring
+   the content inside what is left of the window made the two disagree at 1440px. */
+.page {
+  width: 100%;
+  max-width: var(--content);
+  padding: var(--s7) var(--s8);
+}
+
+.title { margin-bottom: var(--s6); }
+.title-line {
+  margin: var(--s1) 0 0;
+  color: var(--body);
+  font: 400 var(--fs-body) var(--sans);
+}
+.title-line > * + * { margin-left: var(--s3); }
+
+/* The site page's line is the one with parts that can be read on their own - the
+   key chip, the coverage, the last check - so it wraps between them, never inside
+   the chip. The sites page and the error page are one sentence and stay plain
+   text, which is why this is a modifier and not the base rule: a flex container
+   would turn "3 configured ·" and the count into two items with a gap after the
+   dot. */
+.site-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s4);
+}
+.site-meta > * { margin-left: 0 !important; }
+.title .eyebrow { margin-bottom: var(--s1); }
+
+/* Visually hidden, still announced. Used where the drawn text is an abbreviation of
+   something a reader needs in full - the URL cell shows a path and gives assistive
+   technology the whole address. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* ── type helpers ──────────────────────────────────────────────────── */
 
 .eyebrow {
   display: block;
-  font-family: var(--mono);
-  font-size: var(--t-meta);
-  line-height: 16px;
-  font-weight: 500;
+  color: var(--mute);
+  font: 500 var(--fs-micro) var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.mute { color: var(--mute); }
+.bad { color: var(--bad); }
+
+/* ── status ────────────────────────────────────────────────────────── */
+
+/* The word, not the number. `.status` is the verdict a row is scanned by; the
+   colour is the second signal and never the only one. */
+/* Accepted is --mute, not green: colour in this panel means failure, and a healthy
+   page should have nothing chromatic on it. There is no idle variant because there
+   is no idle verdict - a status the table does not cover is "no answer", which is
+   --bad. */
+.status {
+  color: var(--mute);
+  font: 500 var(--fs-data) var(--mono);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--mute);
-}
-.code { font-family: var(--mono); font-size: var(--t-code); }
-.meta { font-size: var(--t-meta); line-height: 16px; color: var(--body); }
-.dim { color: var(--mute); }
-.tone-ok { color: var(--ink); }
-.tone-bad { color: var(--error); }
-
-/* ── status: colour only when something is wrong ───────────────────── */
-
-.st {
-  font-family: var(--mono);
-  font-size: var(--t-meta);
-  line-height: 16px;
-  font-weight: 500;
-}
-.st.ok { color: var(--ink); }
-.st.unknown { color: var(--mute); }
-.st.warn { color: var(--warning); }
-.st.bad { color: var(--error); }
-
-.detail {
-  margin-top: 1px;
-  font-size: var(--t-meta);
-  line-height: 16px;
-  color: var(--body);
-}
-
-/* ── table ─────────────────────────────────────────────────────────── */
-
-/* Column widths are declared, not measured: left to itself a table sizes a
-   column to its widest cell, and one long detail line then pushes every other
-   column right. They are classes rather than a style attribute because the panel
-   ships a CSP without 'unsafe-inline', and an inline width is silently dropped -
-   which is exactly how this was found. */
-.col-key { width: 24%; }
-.col-sent { width: 11%; }
-.col-engine { width: 18%; }
-.col-token { width: 10%; }
-.col-when { width: 11%; }
-.col-result { width: 26%; }
-.col-from { width: 16%; }
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin-top: var(--s4);
-  font-variant-numeric: tabular-nums;
-}
-th {
-  font-family: var(--mono);
-  font-size: var(--t-meta);
-  line-height: 16px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--mute);
-  text-align: left;
-  padding: 6px var(--s3);
-  border-bottom: 1px solid var(--hairline);
+  /* The word and its code are one label: "refused 403" broken over two lines
+     reads as two cells. */
   white-space: nowrap;
 }
-td {
-  padding: 6px var(--s3);
-  height: 32px;
-  border-bottom: 1px solid var(--hairline);
-  vertical-align: top;
-}
-td time { white-space: nowrap; }
-tbody tr:hover { background: var(--raise); }
-/* The last row's border already closes the table; this closes the block around
-   it, so a short table does not look truncated. */
-table::after { content: ""; display: block; border-bottom: 1px solid var(--hairline); }
+.status.ok { color: var(--ok); }
+.status.warn { color: var(--warn); }
+.status.bad { color: var(--bad); }
 
-/* A row that needs attention carries its own left edge, so the scan does not
-   depend on reading the status word in every row. */
-tr.attention td:first-child { box-shadow: inset 2px 0 0 var(--error); }
-
-td.host a { font-family: var(--mono); font-size: var(--t-code); color: var(--ink); }
-td.host a:hover { color: var(--link); }
-td.url { word-break: break-all; }
-
-details { margin-top: 2px; }
-summary {
-  cursor: pointer;
-  color: var(--mute);
-  font-size: var(--t-meta);
-  line-height: 16px;
-}
-pre {
-  margin: 6px 0 0;
-  padding: var(--s3);
-  background: var(--panel);
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-sm);
-  font: var(--t-code)/20px var(--mono);
-  color: var(--body);
-  overflow: auto;
-  max-width: 40ch;
-}
-
-/* ── site page ─────────────────────────────────────────────────────── */
-
-.meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--s4) var(--s5);
-  padding-top: var(--s4);
-  border-top: 1px solid var(--hairline);
-}
-.meta-grid code {
+/* The humanised reason, one line under the word. It is sans and small because it
+   is prose: the mono above it is data. */
+.clause {
   display: block;
-  margin-top: 2px;
-  font-family: var(--mono);
-  font-size: var(--t-code);
-  color: var(--ink);
-  word-break: break-all;
+  margin-top: 1px;
+  color: var(--mute);
+  font: 400 var(--fs-small) var(--sans);
 }
 
-.toolbar {
-  display: flex;
-  gap: var(--s2);
+.key-chip {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  margin-top: var(--s5);
+  gap: var(--s2);
+  max-width: 100%;
+  color: var(--ink);
+  font: 400 var(--fs-data) var(--mono);
 }
-.seg {
-  display: flex;
+
+/* The word and its clause are one unit, so the clause can never appear on a line of
+   its own where it reads as an unrelated sentence. A window too narrow for it
+   ellipsizes the clause and leaves the word intact; the full clause is the chip's
+   title, so nothing is lost. */
+.key-word {
+  min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--control-line);
-  border-radius: var(--r-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.chip-clause { color: var(--mute); }
+
+/* 6px, and the label carries the word so the dot is never colour-only. */
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); }
+.dot.idle { background: var(--line); }
+
+/* ── readouts ──────────────────────────────────────────────────────── */
+
+/* Dividers are 1px gaps over --line rather than borders on each cell, so the
+   strip is one object and the lines cannot double up at a corner. */
+.readouts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0 0 var(--s6);
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+
+.readout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s4) var(--s5);
   background: var(--panel);
 }
-.seg a {
-  padding: 5px 10px;
-  color: var(--body);
-  font-size: var(--t-meta);
-  line-height: 16px;
-}
-.seg a:hover { text-decoration: none; background: var(--raise); }
-.seg a.on { background: var(--raise); color: var(--ink); font-weight: 500; }
-.seg a + a { border-left: 1px solid var(--control-line); }
 
-.search { flex: 1; min-width: 180px; }
+.readout-value {
+  color: var(--ink);
+  font: 600 var(--fs-readout) var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  /* One line per readout, at every width. A value that wrapped mid-value split the
+     strip's alignment at 390px, where it is already down to 2 x 2 - and the 26px
+     scale means "long enough to wrap" arrives sooner than it looks. The form of a
+     value is chosen so this never bites (an age, never a date); the ellipsis is the
+     guard for a value nobody has thought of yet. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.readout-value.bad { color: var(--bad); }
+
+/* ── chart ─────────────────────────────────────────────────────────── */
+
+.chart { margin: 0 0 var(--s6); }
+
+/* The SVG scales with the pane and keeps its 720×80 aspect. It has no width or
+   height attribute: those are not styles either, but CSS is where a layout
+   decision belongs. */
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.bar { fill: var(--ink); }
+.bar.refused { fill: var(--bad); }
+.bar.stub { fill: var(--line); }
+
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: var(--s2) 0 0;
+  color: var(--mute);
+  font: 400 var(--fs-small) var(--sans);
+}
+.chart-legend .swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+.chart-legend .swatch.bad { background: var(--bad); }
+.chart-legend .swatch + * { margin-right: var(--s2); }
+.chart-legend .chart-window { margin-left: auto; }
+
+/* ── filters ───────────────────────────────────────────────────────── */
+
+/* A labelled group per choice. Two unlabelled segments both reading "all" was the
+   bug: the labels leaked the query parameters instead of naming the operator's
+   decision. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s4) var(--s6);
+  margin: 0 0 var(--s4);
+}
+
+.filter-group {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.filter-label {
+  color: var(--mute);
+  font: 500 var(--fs-micro) var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--control);
+  border-radius: var(--r-sm);
+  color: var(--body);
+  font: 400 var(--fs-small) var(--sans);
+}
+.chip:hover { background: var(--raise); text-decoration: none; }
+.chip[aria-current="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--canvas);
+}
+
+/* 220px, not the full row: the search field that stretched to 800px to fill space
+   it had no use for was one of the eight things this build was replaced for. */
+.search { flex: 0 1 220px; }
 .search input {
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--control-line);
+  height: 28px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--control);
   border-radius: var(--r-sm);
   background: var(--panel);
   color: var(--ink);
-  font: var(--t-meta)/16px var(--sans);
+  font: 400 var(--fs-small) var(--sans);
 }
 .search input::placeholder { color: var(--mute); }
 
-.older {
-  display: block;
-  margin-top: var(--s4);
-  text-align: right;
-  font-size: var(--t-meta);
+/* ── table ─────────────────────────────────────────────────────────── */
+
+/* Widths are declared, never measured: left to itself a table sizes a column to
+   its widest cell, and one long URL then pushes every other column right. They are
+   classes rather than a style attribute because the CSP drops an inline width. */
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
 }
+
+/* Weights are chosen against the narrowest width the table is shown at - a 900px
+   window, where the rail is still beside it and the pane is 572px wide: a status
+   word and its code must not wrap, and a column header may. */
+.col-host { width: 28%; }
+.col-key { width: 14%; }
+.col-num { width: 10%; }
+.col-when { width: 15%; }
+.col-result { width: 22%; }
+
+.history .col-when { width: 15%; }
+.history .col-url { width: 35%; }
+.history .col-result { width: 30%; }
+.history .col-from { width: 20%; }
+
+table.data th {
+  height: 32px;
+  padding: var(--s1) var(--s3);
+  background: var(--well);
+  border-bottom: 1px solid var(--line);
+  color: var(--mute);
+  font: 500 var(--fs-micro) var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  text-align: left;
+  /* A header may wrap - "Refused 7d" over two lines is still a header - so the
+     head row is not what fixes the table's rhythm. The data rows are. */
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+table.data td {
+  height: 40px;
+  padding: 0 var(--s3);
+  border-bottom: 1px solid var(--line);
+  color: var(--body);
+  font: 400 var(--fs-data) var(--mono);
+  vertical-align: middle;
+}
+table.data tr:hover td { background: var(--raise); }
+table.data .num { text-align: right; }
+
+/* `--bad` on a count is the one number that earns a colour, and it is backed by
+   the word in the Key column and the summary above the table. */
+table.data .num.bad { color: var(--bad); font-weight: 500; }
+
+/* A row that needs attention carries a 3px inset on its left edge, so the scan does
+   not depend on reading every cell. It is a hairline of colour next to text that
+   says the same thing, never the only signal.
+   
+   The colour is the row's verdict, not the fact that it is in the list: a throttled
+   row gets amber and a refusal gets red, because both facts are already on the row
+   in words and an edge that always said red would contradict the amber one. A row
+   raised by a failed key is red, which is what the key's own tone says. */
+table.data tr.attention.bad td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+table.data tr.attention.warn td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+
+/* The host column takes the same string in mono: at half the size of the title and
+   inside a declared column width, so it ellipsises - a row that grew to fit a host
+   would break the 40px rhythm the whole table depends on. Same reason as the h1:
+   this is the one string the instance cannot shorten. */
+table.data .host {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+table.data .host a {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 var(--fs-data) var(--mono);
+}
+
+/* One line per URL row. A URL that wraps chooses where the row breaks, and the row
+   height is what makes the table scannable - it was 40px or 52px depending on the
+   string. What is printed is the path, which is the part that differs between rows
+   on this page; the full address is the cell's title. */
+table.data .url {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+table.data .when time { white-space: nowrap; }
+table.data .from { color: var(--mute); }
 
 /* ── messages ──────────────────────────────────────────────────────── */
 
-/* The only boxed message in the panel, so a box always means the system is
-   talking. An empty list is not the system talking, which is why .empty is not
-   boxed. */
+/* The only boxed message in the panel, so a box always means the system is talking.
+   An empty list is not the system talking, which is why .empty is not boxed. */
 .notice {
-  margin: var(--s4) 0;
+  margin: 0 0 var(--s6);
   padding: var(--s3) var(--s4);
   background: var(--panel);
-  border: 1px solid var(--hairline);
-  border-left: 2px solid var(--warning);
-  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--warn);
+  border-radius: var(--r-sm);
   color: var(--body);
+  font: 400 var(--fs-small) var(--sans);
 }
-.notice.bad { border-left-color: var(--error); }
+.notice.bad { border-left-color: var(--bad); }
 
-.empty { max-width: 68ch; padding: var(--s1) 0; }
+.empty { max-width: 62ch; padding: var(--s2) 0; }
 .empty b {
   display: block;
-  font-size: var(--t-body);
-  font-weight: 600;
   color: var(--ink);
+  font: 600 var(--fs-h2) var(--sans);
 }
 .empty span {
   display: block;
-  margin-top: 2px;
-  font-size: var(--t-meta);
-  line-height: 16px;
+  margin-top: var(--s1);
   color: var(--body);
+  font: 400 var(--fs-small) var(--sans);
 }
-.empty.page {
-  margin: 64px auto;
-  max-width: 44ch;
-  text-align: center;
+
+.pager {
+  margin: var(--s4) 0 0;
+  text-align: right;
+  font: 400 var(--fs-small) var(--sans);
 }
-.empty.page a { white-space: nowrap; }
 
 /* ── buttons ───────────────────────────────────────────────────────── */
 
-/* 6px squares: the reference reserves pills for marketing CTAs, and this is app
-   chrome. One primary per screen. */
+/* 6px corners: pills belong to marketing, and this is app chrome. One primary per
+   screen is the rule the panel keeps by having almost none. */
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 32px;
-  padding: 0 14px;
-  border: 1px solid transparent;
+  padding: 0 var(--s4);
+  border: 1px solid var(--ink);
   border-radius: var(--r-sm);
   background: var(--ink);
   color: var(--canvas);
-  font: 500 var(--t-body)/20px var(--sans);
+  font: 500 var(--fs-body) var(--sans);
   cursor: pointer;
 }
 .btn:hover { opacity: 0.88; }
 .btn.ghost {
   background: var(--panel);
-  border-color: var(--hairline);
+  border-color: var(--control);
   color: var(--ink);
 }
 .btn.ghost:hover { background: var(--raise); opacity: 1; }
-.btn.sm { height: 28px; padding: 0 10px; font-size: var(--t-meta); }
+.btn.sm { height: 28px; padding: 0 var(--s3); font: 400 var(--fs-small) var(--sans); }
 
-/* ── login ─────────────────────────────────────────────────────────── */
+/* ── disclosures ───────────────────────────────────────────────────── */
 
-.login { display: flex; justify-content: center; padding: 64px var(--s5); }
-.login form {
-  width: 22rem;
-  padding: var(--s5);
-  background: var(--panel);
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-md);
+/* Configuration facts are here rather than in the header: they answer "what is
+   configured", and the page above answers "what happened". */
+.details {
+  margin-top: var(--s6);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
 }
-.login h1 {
-  margin-bottom: var(--s4);
-  font-size: var(--t-h2);
-  line-height: 24px;
-  letter-spacing: -0.32px;
-}
-label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: var(--t-meta);
-  line-height: 16px;
+.details summary {
   color: var(--body);
+  font: 500 var(--fs-small) var(--sans);
+  cursor: pointer;
 }
-.login input {
+.details dl {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: var(--s2) var(--s4);
+  margin: var(--s3) 0 0;
+}
+.details dt {
+  color: var(--mute);
+  font: 500 var(--fs-micro) var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+.details dd {
+  margin: 0;
+  color: var(--ink);
+  font: 400 var(--fs-data) var(--mono);
+  overflow-wrap: anywhere;
+}
+
+
+/* ── card and login ────────────────────────────────────────────────── */
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--s5);
+}
+
+.login {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s4);
+  padding: var(--s8) var(--s5);
+}
+
+.login-brand {
+  color: var(--ink);
+  font: 600 var(--fs-h2) var(--sans);
+  letter-spacing: -0.01em;
+}
+
+/* The one --r-lg on the panel, and the only 380px measure: a single field on an
+   otherwise empty page is the one place a larger radius does not look unfinished. */
+.login-card {
+  width: 380px;
+  max-width: 100%;
+  border-radius: var(--r-lg);
+  padding: var(--s6);
+}
+
+.login-card h1 { margin-bottom: var(--s4); }
+
+.login-card label {
+  display: block;
+  margin-bottom: var(--s2);
+  color: var(--body);
+  font: 400 var(--fs-small) var(--sans);
+}
+
+.login-card input {
   width: 100%;
   height: 40px;
-  padding: 0 10px;
-  border: 1px solid var(--control-line);
+  padding: 0 var(--s3);
+  border: 1px solid var(--control);
   border-radius: var(--r-sm);
   background: var(--panel);
   color: var(--ink);
-  font: var(--t-body)/20px var(--sans);
+  font: 400 var(--fs-body) var(--sans);
 }
-.login .btn { width: 100%; height: 40px; margin-top: var(--s4); }
-.err { margin: var(--s3) 0 0; color: var(--error); font-size: var(--t-meta); }
+
+.login-card .btn { width: 100%; height: 40px; margin-top: var(--s5); }
+
+.err {
+  margin: 0 0 var(--s3);
+  color: var(--bad);
+  font: 400 var(--fs-small) var(--sans);
+}
+
+.login-card .notice { margin: 0 0 var(--s4); }
 
 /* ── narrow ────────────────────────────────────────────────────────── */
 
-/* A phone is not the target, but it must not be broken. Rows become blocks and
-   each cell is labelled from its data-label attribute: CSS only, no second
-   rendering path. */
-@media (max-width: 720px) {
-  table, thead, tbody, tr, td { display: block; }
-  thead { display: none; }
-  tr { padding: 10px 0; border-bottom: 1px solid var(--hairline); }
-  tr.attention { box-shadow: inset 2px 0 0 var(--error); }
-  tr.attention td:first-child { box-shadow: none; }
-  td { height: auto; padding: 2px var(--s3); border: 0; }
-  td[data-l]::before {
-    content: attr(data-l) " ";
-    font-family: var(--mono);
-    font-size: var(--t-meta);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--mute);
+/* Below 900px the rail becomes a strip above the content: the brand row, then a
+   horizontally scrolling row of site chips. One layout path, no second rendering:
+   the same markup is restyled, and the page keeps every entry it had. */
+@media (max-width: 900px) {
+  body {
+    grid-template-columns: minmax(0, 1fr);
   }
-  main, .bar, footer { padding-left: var(--s4); padding-right: var(--s4); }
+
+  .rail {
+    position: static;
+    height: auto;
+    gap: var(--s3);
+    padding: var(--s4);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* The strip is meant to scroll, so it is not shrunk to fit: the chips keep their
+     width and the last one runs past the edge. A mask fades those last few pixels so
+     the cut is visibly a cut - a clipped chip with no hint reads as a broken layout
+     rather than as more content. CSS only; no script, no scroll listener. */
+  .rail-nav {
+    flex-direction: row;
+    gap: var(--s2);
+    margin: 0;
+    overflow-x: auto;
+    padding-bottom: var(--s1);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
+
+  .rail-item {
+    flex: none;
+    height: 28px;
+    padding: 0 var(--s3);
+    border: 1px solid var(--line);
+  }
+
+  .rail-foot {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--s3);
+    margin-top: 0;
+    padding-top: var(--s3);
+  }
+  .rail-version { display: none; }
+
+  .page { padding: var(--s6) var(--s5); }
+  .foot { padding: var(--s4) var(--s5); }
+
+  .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .readout { padding: var(--s4); }
+
+  /* Blocks labelled from data-l. The header is hidden only because every cell now
+     carries its own label, which is the difference between this and hiding a table
+     that has become unreadable. */
+  table.data, table.data tbody, table.data tr, table.data td { display: block; width: auto; }
+  table.data colgroup, table.data thead { display: none; }
+  table.data tr {
+    padding: var(--s3) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  table.data td {
+    height: auto;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+  }
+  table.data tr:hover td { background: none; }
+  /* Each cell becomes a two-column grid rather than a run of inline content: the
+     label is one column and the value is the other, so every value starts at the same
+     x however long the label or the value is. The inline-block version aligned by
+     luck - a 96px min-width held until a value was longer than the space left, and
+     then the value dropped below its own label, which is why a long host was the one
+     row in the card that broke the rhythm. grid-template-columns: auto 1fr also lets
+     the label column fit its longest label instead of a guessed 96px.
+     The cell's contents are one track, not several: a Result cell holds a word and a
+     clause, and without this the clause lands in the label column on the next row. */
+  table.data td[data-l] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: var(--s3);
+  }
+  table.data td[data-l] > * { grid-column: 2; }
+  table.data td[data-l]::before {
+    content: attr(data-l);
+    grid-column: 1;
+    grid-row: 1 / span 8;
+    color: var(--mute);
+    font: 500 var(--fs-micro) var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+  }
+  table.data .num { text-align: left; }
+
+  /* A stacked block has the width of the pane, not a declared column, so the host
+     can wrap here instead of being clipped: on a phone the whole host is more useful
+     than a tidy row height, and there is no row height left to protect. */
+  table.data .host,
+  table.data .host a {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+  table.data tr.attention td:first-child { box-shadow: none; }
+  table.data tr.attention.bad { box-shadow: inset 3px 0 0 var(--bad); padding-left: var(--s3); }
+  table.data tr.attention.warn { box-shadow: inset 3px 0 0 var(--warn); padding-left: var(--s3); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -472,4 +925,4 @@ label {
 }
 
 /* The only motion in the panel: colour on a control, 120ms, nothing else. */
-a, .btn, .seg a, tbody tr { transition: background-color 120ms ease-out, color 120ms ease-out; }
+a, .btn, .chip, .rail-item, table.data tbody tr { transition: background-color 120ms ease-out, color 120ms ease-out; }

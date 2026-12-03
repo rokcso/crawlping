@@ -1,14 +1,25 @@
+{{/*
+  Login is one card in the middle of an empty page: a 380px --r-lg card, the brand
+  above it, one password field, one button, and the error inline in --bad.
+
+  There is no rail here. A signed-out visitor is not owed the list of hosts this
+  instance serves, and a rail beside a centred card would be two layouts fighting
+  for the same screen.
+
+  When no password is set the card says so and prints the command that sets one.
+  Answering "wrong password" there would be a lie twice over: nothing was compared,
+  and the message would hide the only instruction that fixes it.
+*/}}
 {{define "content"}}
 <main id="main" class="login">
-  <form method="post" action="/admin/login">
+  <span class="login-brand">crawlping</span>
+  <form class="card login-card" method="post" action="/admin/login">
     <h1>Sign in</h1>
     {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
-    {{if .HasReset}}
-      <p class="notice warn">{{.ResetHint}}</p>
-    {{end}}
+    {{if .HasReset}}<p class="notice warn">{{.ResetHint}}</p>{{end}}
     <label for="password">Password</label>
     <input id="password" name="password" type="password" required autofocus autocomplete="current-password">
-    <button type="submit" class="btn primary">Sign in</button>
+    <button type="submit" class="btn">Sign in</button>
   </form>
 </main>
 {{end}}

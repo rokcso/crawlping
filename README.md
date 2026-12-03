@@ -374,8 +374,10 @@ Two facts the numbers cannot show you:
 ## The web panel
 
 There is a small panel for looking at what this instance knows: the configured
-sites, each one's key state, and what it has submitted recently. It is read-only
-today - it adds nothing and changes nothing - and it answers on its own listener.
+sites, each one's key state, and what it has submitted recently, drawn as a
+thirty-day activity chart as well as a table. It is read-only today - it adds
+nothing and changes nothing - and it answers on its own listener. `docs/UI.md` is
+its design contract: what every page answers, and the tokens it is built from.
 
 ```bash
 crawlping admin set-password -config config.yaml   # asks twice, echoes nothing
@@ -409,9 +411,11 @@ session cookies, so every session opened before the change stops working - which
 is also why the command tells you to restart.
 
 Sessions are `SameSite=Strict` and `HttpOnly`, every unsafe request is checked
-against `Origin` and a per-session token, and the pages carry a CSP with no
-`unsafe-eval`: the templates avoid the three htmx features that would need it, and
-a test fails the build if one appears.
+against `Origin` and a per-session token, and no page carries a script at all: the
+panel is HTML, one stylesheet and two self-hosted fonts, so its CSP is
+`default-src 'none'` plus the four things a page actually uses. That is why filters
+are links and sign-out is an ordinary form post - there is nothing to break when
+the panel is opened because something else already has.
 
 ## Why the flags are what they are
 
@@ -502,7 +506,7 @@ One file per concern, in the order they are used rather than alphabetically.
 | | `metrics.go` | the counters, and the Prometheus text they render as |
 | engine | `indexnow.go` | the POST, the key-file fetch, the URL scope rules |
 | | `config.go` | the YAML shape, its defaults, and the checks that refuse one |
-| panel | `ui.go` | the admin panel: session, CSRF, the three pages |
+| panel | `ui.go` | the admin panel: session, CSRF, the rail, and the pages |
 | | `argon.go` | Argon2id, in the PHC string the panel stores |
 | | `admin.go` | `admin set-password`, the panel's only out-of-band step |
 | limits | `ratelimit.go` | the per-host bucket behind an early `429` |
@@ -524,8 +528,8 @@ a container that builds, starts, and is unreachable from the host.
 `docs/API.md` is the HTTP contract. `docs/UI.md` is the design contract for the
 web panel - what it is for, its tokens and components, and the rules that are
 checked by tests. `docs/DESIGN-vercel.md` is the visual reference it is derived
-from (the Geist system), and `docs/ui-mockup.html` is a static sample to read the
-design as a whole, not something the panel serves.
+from (the Geist system); the panel itself is the reference for the design, which
+is why the static mockup that used to sit beside it is gone.
 
 ## Releasing
 

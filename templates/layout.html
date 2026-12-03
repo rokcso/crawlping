@@ -3,24 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>crawlping{{if .Page}} · {{.Page}}{{end}}</title>
+<meta name="color-scheme" content="light dark">
+<title>{{if .Page}}{{.Page}} · {{end}}crawlping</title>
 <link rel="stylesheet" href="/static/app.css">
-{{/*
-  allowEval is off, which is what keeps a strict CSP possible: it turns off the
-  three htmx features that compile strings to JavaScript. Nothing in these
-  templates uses hx-on, a trigger filter or a js: value, and the test in
-  ui_test.go fails the build if one ever appears.
-*/}}
-<meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false}'>
-<script src="/static/htmx.min.js" defer></script>
 </head>
-<body>
+{{/*
+  The skip link is the first focusable element on every page, before the rail, so
+  a keyboard lands on the content instead of walking the site list.
+
+  There is no <script> tag and no style attribute anywhere in these templates. The
+  panel is opened when something else is broken, and the CSP ships with
+  default-src 'none' because of it: a page that needed a script to say whether a
+  site is healthy would be the least reliable screen in the product.
+
+  .Rail is nil on the login page and only there - a signed-out visitor is not owed
+  the list of hosts this instance serves. Signed-in pages get the rail, whose foot
+  is the footer (endpoint, version, sign-out); the login shell gets "foot" instead.
+*/}}
+<body{{if not .Rail}} class="solo"{{end}}>
 <a class="skip" href="#main">Skip to content</a>
+{{if .Rail}}{{template "rail" .}}{{end}}
 {{template "content" .}}
-<footer>
-  <span>crawlping {{.Version}}</span>
-  <span>{{.Sites}} {{if eq .Sites 1}}site{{else}}sites{{end}}</span>
-  <span>endpoint {{.Endpoint}}</span>
-</footer>
+{{if not .Rail}}{{template "foot" .}}{{end}}
 </body>
 </html>{{end}}

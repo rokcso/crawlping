@@ -1,76 +1,127 @@
+{{/*
+  Site answers "what exactly happened here, and when?".
+
+  The header says what is configured; the readouts and the chart say what that
+  configuration has actually done over the same thirty days; the filters and the
+  table say which of it you are looking at. That order is the redesign in one
+  sentence: the panel had a database of timestamped rows and drew none of it.
+
+  Every filter is a real href, so every view is bookmarkable and the page needs no
+  script to change its mind. Each group carries its own label because two
+  unlabelled segments reading "all" was a bug worth a rule.
+*/}}
 {{define "content"}}
-{{template "bar" .}}
-<main id="main">
-  <div class="head">
-    <div>
-      <h1>{{.Host}}</h1>
-      <p class="lede">
-        <span class="st {{tone .KeyState}}">{{.KeyState}}</span>
-        {{if .KeyDetail}}<span class="meta dim">{{.KeyDetail}}</span>{{end}}
-      </p>
-    </div>
-  </div>
+<main id="main" class="page">
+  <header class="title">
+    <h1>{{.Host}}</h1>
+    {{/*
+      The chip line is one line: the verdict word, the clause that explains it, the
+      coverage and when the key was last checked. The clause used to sit on a line of
+      its own, where it read as an unrelated sentence instead of as the note on the
+      word above it. It is also the chip's title, so a narrow window that clips the
+      clause still leaves it one hover away.
+    */}}
+    <p class="title-line site-meta">
+      <span class="key-chip"{{if .KeyDetail}} title="{{.KeyDetail}}"{{end}}>
+        {{/* The word follows immediately, so a label here would make a screen
+             reader hear it twice ("unverified unverified"). In the rail the dot is
+             the only text for the state, so it keeps its label there. */}}
+        <span class="dot {{.KeyTone}}" aria-hidden="true"></span>
+        <span class="key-word">{{.KeyWord}}{{if .KeyDetail}} <span class="chip-clause">· {{.KeyDetail}}</span>{{end}}</span>
+      </span>
+      <span class="mute">covers {{.Covers}}</span>
+      <span class="mute">{{.Checked}}</span>
+    </p>
+  </header>
 
-  <div class="meta-grid">
-    <div><span class="eyebrow">Key file</span><code>{{.KeyFile}}</code></div>
-    <div><span class="eyebrow">Covers</span><code>{{.Covers}}</code></div>
-    <div><span class="eyebrow">Token</span><code>{{.TokenMask}}</code></div>
-  </div>
+  {{template "readouts" .}}
+  {{template "chart" .}}
 
-  <nav class="toolbar">
-    <div class="seg">
-      <a href="{{rangeURL .Host "24h" .Result .Search}}">24h</a>
-      <a href="{{rangeURL .Host "7d" .Result .Search}}"{{if eq .Range "7d"}} class="on"{{end}}>7d</a>
-      <a href="{{rangeURL .Host "30d" .Result .Search}}"{{if eq .Range "30d"}} class="on"{{end}}>30d</a>
-      <a href="{{rangeURL .Host "all" .Result .Search}}"{{if eq .Range "all"}} class="on"{{end}}>all</a>
+  <div class="filters">
+    <div class="filter-group" role="group" aria-labelledby="filter-window">
+      <span class="filter-label" id="filter-window">Window</span>
+      <a class="chip" href="{{rangeURL .Host "24h" .Result .Search}}"{{if eq .Range "24h"}} aria-current="true"{{end}}>24h</a>
+      <a class="chip" href="{{rangeURL .Host "7d" .Result .Search}}"{{if eq .Range "7d"}} aria-current="true"{{end}}>7d</a>
+      <a class="chip" href="{{rangeURL .Host "30d" .Result .Search}}"{{if eq .Range "30d"}} aria-current="true"{{end}}>30d</a>
+      <a class="chip" href="{{rangeURL .Host "all" .Result .Search}}"{{if eq .Range "all"}} aria-current="true"{{end}}>All</a>
     </div>
-    <div class="seg">
-      <a href="{{rangeURL .Host .Range "all" .Search}}"{{if eq .Result "all"}} class="on"{{end}}>all</a>
-      <a href="{{rangeURL .Host .Range "failures" .Search}}"{{if eq .Result "failures"}} class="on"{{end}}>failures</a>
+    <div class="filter-group" role="group" aria-labelledby="filter-show">
+      <span class="filter-label" id="filter-show">Show</span>
+      <a class="chip" href="{{rangeURL .Host .Range "all" .Search}}"{{if eq .Result "all"}} aria-current="true"{{end}}>All</a>
+      <a class="chip" href="{{rangeURL .Host .Range "failures" .Search}}"{{if eq .Result "failures"}} aria-current="true"{{end}}>Failures</a>
     </div>
-    {{/* A label above would break the row, so the search field is named for a
-         screen reader instead and keeps its visible placeholder. */}}
     <form class="search" method="get" action="/admin/sites/{{.Host}}">
       <input type="hidden" name="range" value="{{.Range}}">
       <input type="hidden" name="result" value="{{.Result}}">
-      <input type="search" name="q" value="{{.Search}}" aria-label="search urls" placeholder="search url…">
+      <input type="search" name="q" value="{{.Search}}" aria-label="Search URLs" placeholder="search url…">
     </form>
-  </nav>
+  </div>
 
   {{if not .Ready}}
     <p class="notice warn">{{.Note}}</p>
   {{else if eq .Count 0}}
     <div class="empty">
+      {{/* The split is on whether a window is in force, and nothing else. "Nothing
+           submitted yet" on a 7d view was a claim about all time: the host's
+           forty-day-old submission was one click away at range=all. Only "all"
+           means ever; every other window says which window it is empty of. */}}
       {{if or .Search (eq .Result "failures")}}
         <b>No submissions match this filter</b>
-        <span><a href="/admin/sites/{{.Host}}">Clear the filter</a></span>
-      {{else}}
+        <span><a href="/admin/sites/{{.Host}}">Clear the filter</a> to see everything this host sent.</span>
+      {{else if eq .Range "all"}}
         <b>Nothing submitted yet</b>
         <span>Send a URL with <code>/submit</code> and it appears here.</span>
+      {{else}}
+        <b>Nothing sent in this window</b>
+        <span><a href="{{rangeURL .Host "all" .Result .Search}}">Widen the window</a> to everything, or send a URL with <code>/submit</code>.</span>
       {{end}}
     </div>
   {{else}}
-  <table>
-    <colgroup><col class="col-when"><col><col class="col-result"><col class="col-from"></colgroup>
+  <table class="data history">
+    <colgroup>
+      <col class="col-when">
+      <col class="col-url">
+      <col class="col-result">
+      <col class="col-from">
+    </colgroup>
     <thead>
-      <tr><th>When</th><th>URL</th><th>Result</th><th>From</th></tr>
+      <tr>
+        <th scope="col">When</th>
+        <th scope="col">URL</th>
+        <th scope="col">Result</th>
+        <th scope="col">From</th>
+      </tr>
     </thead>
     <tbody>
       {{range .Entries}}
-      <tr{{if not .OK}} class="attention"{{end}}>
-        <td class="dim" data-l="When"><time datetime="{{.SentAt}}" title="{{.SentAt}}">{{.Age}}</time></td>
-        <td class="code url" data-l="URL">{{.URL}}</td>
-        <td data-l="Result">
-          <span class="st {{statusTone .Status}}">{{.Status}}</span>
-          {{if .Clause}}<span class="meta">{{.Clause}}</span>{{end}}
-          {{if .NeedsRaw}}<details><summary>raw</summary><pre>{{.Raw}}</pre></details>{{end}}
-        </td>
-        <td class="code dim" data-l="From">{{.Remote}}</td>
+      <tr{{if not .OK}} class="attention{{if .Tone}} {{.Tone}}{{end}}"{{end}}>
+        <td class="when" data-l="When"><time datetime="{{.SentAt}}" title="{{.SentAt}}">{{.Age}}</time></td>
+        <td class="url" data-l="URL" title="{{.URL}}"><span aria-hidden="true">{{.Path}}</span><span class="sr-only">{{.URL}}</span></td>
+        <td class="result" data-l="Result"><span class="status{{if .Tone}} {{.Tone}}{{end}}">{{.Result}}</span>{{if .Clause}}<span class="clause">{{.Clause}}</span>{{end}}</td>
+        <td class="from" data-l="From">{{.Remote}}</td>
       </tr>
       {{end}}
     </tbody>
   </table>
-  {{if .OlderURL}}<a class="older" href="{{.OlderURL}}">older →</a>{{end}}
+  {{if .OlderURL}}<p class="pager"><a href="{{.OlderURL}}">older →</a></p>{{end}}
   {{end}}
+
+  {{/*
+    Facts that answer "what is configured" belong under a disclosure on the page
+    that answers "what happened", so the page still opens on the answer. The token
+    is masked here and everywhere: the mask never widens, and nothing in this panel
+    prints a secret.
+  */}}
+  <details class="details">
+    <summary>Configuration</summary>
+    <dl>
+      <dt>Key file</dt>
+      <dd>{{.KeyFile}}</dd>
+      <dt>Covers</dt>
+      <dd>{{.Covers}}</dd>
+      <dt>Token</dt>
+      <dd>{{.TokenMask}}</dd>
+    </dl>
+  </details>
 </main>
 {{end}}

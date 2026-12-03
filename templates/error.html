@@ -1,9 +1,15 @@
+{{/*
+  Errors render in the shell rather than as bare text: the status as an eyebrow, a
+  title, one sentence of detail, and the way back. A bare "404 page not found" in a
+  panel reads like the panel is broken rather than like the address is wrong.
+*/}}
 {{define "content"}}
-<main id="main">
-  <div class="empty page">
-    <b>{{.Title}}</b>
-    <span>{{.Detail}}</span>
-    <span><a href="/admin/sites">Back to sites</a></span>
-  </div>
+<main id="main" class="page">
+  <header class="title">
+    <p class="eyebrow">{{.Status}}</p>
+    <h1>{{.Title}}</h1>
+    <p class="title-line">{{.Detail}}</p>
+    <p class="title-line"><a href="/admin/sites">Back to sites</a></p>
+  </header>
 </main>
 {{end}}

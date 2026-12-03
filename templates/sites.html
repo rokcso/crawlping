@@ -1,48 +1,73 @@
+{{/*
+  Sites answers "is anything wrong, and where?" in this order: the sentence, the
+  readouts, the chart, then the table. The sentence is the answer; everything under
+  it is the evidence.
+
+  The table is sorted by host and never reorders. A list that moves is a list you
+  have to re-read, so attention is carried instead by the summary line, the row's
+  left edge and the refused count - three signals, none of them colour alone.
+
+  The token mask is deliberately absent here. It is on the site page behind a
+  disclosure, which is the difference between a table of six facts and a table of
+  five, and it is the one fact nobody reads twice.
+*/}}
 {{define "content"}}
-{{template "bar" .}}
-<main id="main">
-  <div class="head">
-    <div>
-      <h1>Sites</h1>
-      <p class="lede">{{.Total}} {{if eq .Total 1}}site{{else}}sites{{end}}{{if .Attention}} · <span class="tone-bad">{{.Attention}} needs attention</span>{{else}} · <span class="tone-ok">all healthy</span>{{end}}</p>
-    </div>
-  </div>
+<main id="main" class="page">
+  <header class="title">
+    <h1>Sites</h1>
+    <p class="title-line">
+      {{/* The health clause is a count of things that went wrong, and one of the two
+           facts behind it is the ledger's last result. Without the ledger it would
+           be a number the page cannot justify, in prose, above readouts that have
+           already turned into em dashes - so it is left out, and the notice under
+           it says why. */}}
+      {{.Total}} configured{{if .HistoryReady}}{{if .Attention}} · <span class="bad">{{.Attention}} {{if eq .Attention 1}}needs{{else}}need{{end}} attention</span>{{else}} · <span class="mute">nothing needs attention</span>{{end}}{{end}}
+    </p>
+  </header>
 
   {{if not .HistoryReady}}<p class="notice warn">{{.HistoryNote}}</p>{{end}}
 
-  <table>
-    <colgroup><col><col class="col-key"><col class="col-sent"><col class="col-engine"><col class="col-token"></colgroup>
+  {{template "readouts" .}}
+  {{template "chart" .}}
+
+  {{if not .Rows}}
+  <div class="empty">
+    <b>No sites configured</b>
+    <span>Add one to config.yaml and reload; the panel reads the config, it does not edit it.</span>
+  </div>
+  {{else}}
+  <table class="data sites">
+    <colgroup>
+      <col class="col-host">
+      <col class="col-key">
+      <col class="col-num">
+      <col class="col-num">
+      <col class="col-when">
+      <col class="col-result">
+    </colgroup>
     <thead>
       <tr>
-        <th>Host</th>
-        <th>Key</th>
-        <th>Sent</th>
-        <th>Last engine</th>
-        <th>Token</th>
+        <th scope="col">Host</th>
+        <th scope="col">Key</th>
+        <th scope="col" class="num">Sent 7d</th>
+        <th scope="col" class="num">Refused 7d</th>
+        <th scope="col">Last success</th>
+        <th scope="col">Last result</th>
       </tr>
     </thead>
     <tbody>
       {{range .Rows}}
-      <tr{{if .Attention}} class="attention"{{end}}>
+      <tr{{if .Attention}} class="attention {{.AttentionTone}}"{{end}}>
         <td class="host" data-l="Host"><a href="/admin/sites/{{.Host}}">{{.Host}}</a></td>
-        <td data-l="Key">
-          <span class="st {{tone .KeyState}}">{{.KeyState}}</span>
-          {{if .KeyDetail}}<div class="detail">{{.KeyDetail}}</div>{{end}}
-        </td>
-        <td data-l="Sent">{{.Sends}} <span class="dim">· {{.Window}}</span></td>
-        <td data-l="Last engine">
-          {{if .LastAt}}
-            <span class="st {{statusTone .LastStatus}}">{{.LastStatus}}</span>
-            <time class="meta dim" datetime="{{.LastTitle}}" title="{{.LastTitle}}">{{.LastAt}}</time>
-            {{if .LastClause}}<div class="detail">{{.LastClause}}</div>{{end}}
-          {{else}}
-            <span class="st unknown">never</span>
-          {{end}}
-        </td>
-        <td class="code dim" data-l="Token">{{.TokenMask}}</td>
+        <td class="key" data-l="Key"><span class="key-chip"><span class="dot {{.KeyTone}}" aria-hidden="true"></span><span class="key-word">{{.KeyWord}}</span></span></td>
+        <td class="num" data-l="Sent 7d">{{.Sent}}</td>
+        <td class="num{{if .RefusedBad}} bad{{end}}" data-l="Refused 7d">{{.Refused}}</td>
+        <td class="when" data-l="Last success">{{if .HasLastOK}}<time datetime="{{.LastOKAt}}" title="{{.LastOKAt}}">{{.LastOK}}</time>{{else}}{{.LastOK}}{{end}}</td>
+        <td class="result" data-l="Last result"><span class="status{{if .ResultTone}} {{.ResultTone}}{{end}}">{{.LastResult}}</span></td>
       </tr>
       {{end}}
     </tbody>
   </table>
+  {{end}}
 </main>
 {{end}}
