@@ -132,6 +132,212 @@ func TestLedgerHistoryHonoursLimitAndSince(t *testing.T) {
 	}
 }
 
+func TestLedgerSplitsAcceptedFromRefused(t *testing.T) {
+	// The split is the same test the row tone makes: an empty reason means the
+	// engine took it. Counting them any other way would let a readout say four
+	// accepted while a fourth row is painted red.
+	opened := testLedger(t, 90*24*time.Hour)
+	now := time.Now()
+
+	// Recorded oldest first, because the summary's "last" row is the newest
+	// insertion, which in production is the newest send.
+	// Outside the window, so it counts in the total and in neither readout.
+	opened.record("example.com", []string{"https://example.com/old"}, now.Add(-30*24*time.Hour), 200, "", "")
+	opened.record("example.com", []string{"https://example.com/a", "https://example.com/b"}, now.Add(-time.Hour), 200, "", "")
+	opened.record("example.com", []string{"https://example.com/c"}, now, 403, reasonKeyRejected, "")
+
+	summaries, err := opened.summaries(7 * 24 * time.Hour)
+	if err != nil {
+		t.Fatalf("summaries: %v", err)
+	}
+
+	summary, known := summaries["example.com"]
+	if !known {
+		t.Fatal("example.com is missing from the summaries")
+	}
+
+	if summary.Sends != 3 {
+		t.Fatalf("sends in the window = %d, want 3", summary.Sends)
+	}
+	if summary.Accepted != 2 || summary.Refused != 1 {
+		t.Fatalf("accepted = %d, refused = %d, want 2 and 1 inside the window: %+v", summary.Accepted, summary.Refused, summary)
+	}
+	if summary.Accepted+summary.Refused != summary.Sends {
+		t.Fatalf("the split does not add up to the sends: %+v", summary)
+	}
+	if summary.SendsTotal != 4 {
+		t.Fatalf("sends total = %d, want 4", summary.SendsTotal)
+	}
+
+	// The last row is the refusal, and the fields that describe it are unchanged
+	// by the split being added beside them.
+	if summary.LastStatus != 403 || summary.LastReason != reasonKeyRejected {
+		t.Fatalf("last row = %d/%q, want the 403 refusal", summary.LastStatus, summary.LastReason)
+	}
+}
+
+func TestLedgerRemembersTheLastAcceptedSubmission(t *testing.T) {
+	// "Last success" is the one readout that has to reach past the window: a site
+	// that stopped being accepted a month ago must not read as never having been
+	// accepted at all. The later refusal must not overwrite it either.
+	opened := testLedger(t, 90*24*time.Hour)
+	now := time.Now()
+
+	succeeded := now.Add(-30 * 24 * time.Hour).Truncate(time.Millisecond)
+	opened.record("example.com", []string{"https://example.com/a"}, succeeded, 200, "", "")
+	opened.record("example.com", []string{"https://example.com/b"}, now, 403, reasonKeyRejected, "")
+	opened.record("refused.example", []string{"https://refused.example/a"}, now, 403, reasonKeyRejected, "")
+
+	summaries, err := opened.summaries(7 * 24 * time.Hour)
+	if err != nil {
+		t.Fatalf("summaries: %v", err)
+	}
+
+	if got := summaries["example.com"].LastOKAt; !got.Equal(succeeded) {
+		t.Fatalf("last accepted = %s, want %s - the refusal after it must not replace it", got, succeeded)
+	}
+	if got := summaries["refused.example"].LastOKAt; !got.IsZero() {
+		t.Fatalf("last accepted for a host that was only ever refused = %s, want the zero time", got)
+	}
+}
+
+func TestLedgerFillsEveryDayInTheChart(t *testing.T) {
+	// Asking for a range gets the whole range. A chart drawn from only the days
+	// that have rows closes its own gaps, and a site that quietly stopped a week
+	// ago would be drawn as activity right up to today.
+	opened := testLedger(t, 90*24*time.Hour)
+
+	// A fixed clock, because daily's range is the caller's and does not depend on
+	// when the test runs - only the row timestamps have to agree with it.
+	now := time.Date(2024, time.May, 15, 9, 30, 0, 0, time.UTC)
+	since := now.AddDate(0, 0, -6)
+
+	opened.record("example.com", []string{"https://example.com/first"}, since.Add(2*time.Hour), 200, "", "")
+	opened.record("example.com", []string{"https://example.com/today"}, now.Add(-time.Hour), 403, reasonKeyRejected, "")
+
+	days, err := opened.daily("example.com", since, now)
+	if err != nil {
+		t.Fatalf("daily: %v", err)
+	}
+	if len(days) != 7 {
+		t.Fatalf("days = %d, want every day of the range", len(days))
+	}
+
+	// Oldest first, and each one is midnight UTC of its own day.
+	for i, day := range days {
+		want := since.AddDate(0, 0, i)
+		if !day.Day.Equal(startOfUTCDay(want)) {
+			t.Fatalf("day %d = %s, want %s", i, day.Day, want.Format(time.RFC3339))
+		}
+	}
+
+	if days[0].Accepted != 1 || days[0].Refused != 0 {
+		t.Fatalf("first day = %+v, want the one accepted row", days[0])
+	}
+
+	// The quiet day in the middle is present and is zero, not absent.
+	if middle := days[3]; middle.Accepted != 0 || middle.Refused != 0 {
+		t.Fatalf("quiet day = %+v, want a zero entry", middle)
+	}
+
+	if today := days[6]; today.Accepted != 0 || today.Refused != 1 {
+		t.Fatalf("last day = %+v, want today's refusal under today's date", today)
+	}
+}
+
+func TestLedgerChartsEveryHostWhenAskedForAll(t *testing.T) {
+	// The fleet chart is the sum of the per-host charts, and it is asked for with
+	// an empty host rather than by adding them up in the page: one statement, and
+	// the two charts cannot disagree about what a bar means.
+	opened := testLedger(t, 90*24*time.Hour)
+	now := time.Date(2024, time.May, 15, 9, 30, 0, 0, time.UTC)
+	since := now.AddDate(0, 0, -1)
+
+	opened.record("a.example", []string{"https://a.example/1", "https://a.example/2"}, since.Add(3*time.Hour), 200, "", "")
+	opened.record("a.example", []string{"https://a.example/3"}, now, 403, reasonKeyRejected, "")
+	opened.record("b.example", []string{"https://b.example/1"}, now.Add(-time.Hour), 200, "", "")
+	opened.record("b.example", []string{"https://b.example/2"}, now, 429, reasonRateLimited, "")
+
+	all, err := opened.daily("", since, now)
+	if err != nil {
+		t.Fatalf("daily for every host: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("days = %d, want 2", len(all))
+	}
+	if all[0].Accepted != 2 || all[0].Refused != 0 {
+		t.Fatalf("yesterday across the fleet = %+v, want both of a.example's accepted rows", all[0])
+	}
+	if all[1].Accepted != 1 || all[1].Refused != 2 {
+		t.Fatalf("today across the fleet = %+v, want one accepted and two refused", all[1])
+	}
+
+	// The same rows asked for by host are that host's share of the sum and no
+	// more: the empty host widens the filter rather than changing the count.
+	a, err := opened.daily("a.example", since, now)
+	if err != nil {
+		t.Fatalf("daily for one host: %v", err)
+	}
+	if len(a) != 2 || a[0].Accepted != 2 || a[1].Refused != 1 || a[1].Accepted != 0 {
+		t.Fatalf("a.example series = %+v, want only its own rows", a)
+	}
+}
+
+func TestLedgerCountsOnlyDaysInsideTheWindow(t *testing.T) {
+	// The series is bounded by the range asked for. A row from before it belongs
+	// to a bar that is not drawn, and counting it would put volume into the first
+	// day that happened the day before.
+	opened := testLedger(t, 90*24*time.Hour)
+	now := time.Date(2024, time.May, 15, 9, 30, 0, 0, time.UTC)
+	since := now.AddDate(0, 0, -6)
+
+	opened.record("example.com", []string{"https://example.com/before"}, since.AddDate(0, 0, -1).Add(12*time.Hour), 200, "", "")
+	opened.record("example.com", []string{"https://example.com/inside"}, since.Add(time.Hour), 200, "", "")
+
+	days, err := opened.daily("example.com", since, now)
+	if err != nil {
+		t.Fatalf("daily: %v", err)
+	}
+
+	var accepted, refused int
+	for _, day := range days {
+		accepted += day.Accepted
+		refused += day.Refused
+	}
+	if accepted != 1 || refused != 0 {
+		t.Fatalf("series counted %d accepted and %d refused, want only the row inside the range", accepted, refused)
+	}
+	if days[0].Accepted != 1 {
+		t.Fatalf("first day = %+v, want the row sent on it", days[0])
+	}
+}
+
+func TestLedgerChartsDaysInUTC(t *testing.T) {
+	// Rows are stored as UTC milliseconds, so a bar has to be a UTC day or it
+	// would not match the rows it is drawn from. A reader eleven hours behind UTC
+	// asks about "today" and must still see the day the row was recorded in.
+	opened := testLedger(t, 90*24*time.Hour)
+
+	behind := time.FixedZone("UTC-11", -11*60*60)
+	now := time.Date(2024, time.May, 15, 20, 0, 0, 0, behind) // 16 May 07:00 UTC
+	sent := time.Date(2024, time.May, 16, 0, 30, 0, 0, time.UTC)
+
+	opened.record("example.com", []string{"https://example.com/a"}, sent, 200, "", "")
+
+	days, err := opened.daily("example.com", now.AddDate(0, 0, -1), now)
+	if err != nil {
+		t.Fatalf("daily: %v", err)
+	}
+
+	last := days[len(days)-1]
+	if want := time.Date(2024, time.May, 16, 0, 0, 0, 0, time.UTC); !last.Day.Equal(want) {
+		t.Fatalf("last day = %s, want the UTC day %s", last.Day, want.Format(time.RFC3339))
+	}
+	if last.Accepted != 1 {
+		t.Fatalf("last day = %+v, want the row sent at 00:30 UTC counted there", last)
+	}
+}
+
 func TestLedgerExpiresRowsPastRetention(t *testing.T) {
 	opened := testLedger(t, time.Hour)
 
@@ -185,6 +391,24 @@ func TestNilLedgerRecordsNothingAndSaysSo(t *testing.T) {
 	}
 	if err := missing.close(); err != nil {
 		t.Fatalf("closing a nil ledger: %v", err)
+	}
+}
+
+func TestNilLedgerChartsNoDaysAndSaysWhy(t *testing.T) {
+	// "Off" and "nothing sent" are different statements, and an empty series would
+	// conflate them: thirty zero bars read as a quiet month. The page can only
+	// leave the chart out if it is told there is no ledger to read, so the nil
+	// receiver answers the same sentinel the other reads do - and answering a
+	// series of zeroes instead is the mistake this test exists to prevent coming
+	// back.
+	var missing *ledger
+
+	days, err := missing.daily("example.com", time.Now().AddDate(0, 0, -30), time.Now())
+	if !errors.Is(err, errNoLedger) {
+		t.Fatalf("daily on a nil ledger: error = %v, want errNoLedger", err)
+	}
+	if len(days) != 0 {
+		t.Fatalf("days = %d, want none without a ledger", len(days))
 	}
 }
 

@@ -62,6 +62,12 @@ const (
 	// one request may ask for, so a scrape cannot pull the whole table.
 	defaultHistoryLimit = 50
 	maxHistoryLimit     = 500
+
+	// ledgerDayMillis is one calendar day in the unit rows are stored in. The
+	// chart buckets by this number and fills by a day at a time from the same
+	// constant, so a bar cannot end up covering a different span than the day it
+	// is labelled with.
+	ledgerDayMillis int64 = 24 * 60 * 60 * 1000
 )
 
 // ledgerEntry is one URL that was sent, as the API and the UI read it.
@@ -461,18 +467,36 @@ type hostSummary struct {
 	// number without a period answers a question nobody asked.
 	Sends      int
 	SendsTotal int
+	// Accepted and Refused split the rows inside the window the same way the
+	// row's own tone is decided: an empty reason is a submission the engine took,
+	// and any reason at all is one it refused. Counting them with the same test
+	// the table uses is what keeps a readout and a coloured row from disagreeing
+	// about the same row.
+	Accepted   int
+	Refused    int
 	LastAt     time.Time
 	LastStatus int
 	LastReason string
+	// LastOKAt is the newest accepted row over all time, not over the window.
+	// "When did this last work" is the one readout that has to reach past a short
+	// window: a site that stopped being accepted three months ago is precisely
+	// the site the panel is opened to find, and a window would quietly show it as
+	// never having failed. Zero when nothing was ever accepted.
+	LastOKAt time.Time
 }
 
 // summaries returns one entry per host that has ever been recorded, keyed by
-// host. window bounds the count the sites page shows: a number without a period
+// host. window bounds the counts the sites page shows: a number without a period
 // answers a question nobody asked.
 //
-// It is a single statement with window functions rather than a count and then a
-// lookup per host: the sites page asks for every host at once, and an N+1 there
-// would be paid on every page view.
+// Every number a row prints comes back from one statement. Splitting the counts,
+// remembering the last success and finding the latest row are all window
+// functions over the same scan, because the sites page asks for every host at
+// once and a query per host or per fact would be paid on every page view.
+//
+// The acceptance split is done in SQL rather than summed in Go for the same
+// reason: the totals only exist as rows, and reading every row back to count them
+// would turn a page view into a table scan.
 func (l *ledger) summaries(window time.Duration) (map[string]hostSummary, error) {
 	if l == nil {
 		return nil, errNoLedger
@@ -483,14 +507,22 @@ func (l *ledger) summaries(window time.Duration) (map[string]hostSummary, error)
 
 	cutoff := time.Now().Add(-window).UTC().UnixMilli()
 
+	// The cutoff is bound three times because each aggregate needs its own
+	// placeholder; passing the same value keeps the acceptance test and the
+	// window identical across all of them. last_ok is an aggregate over the whole
+	// partition rather than a windowed one, which is what makes it survive the
+	// window, and it is NULL for a host that has never been accepted.
 	rows, err := l.db.QueryContext(ctx, `
-		SELECT host, total, windowed, at, engine_status, reason FROM (
+		SELECT host, total, windowed, accepted, refused, last_ok, at, engine_status, reason FROM (
 			SELECT host, at, engine_status, reason,
 			       COUNT(*) OVER (PARTITION BY host) AS total,
 			       SUM(CASE WHEN at >= ? THEN 1 ELSE 0 END) OVER (PARTITION BY host) AS windowed,
+			       SUM(CASE WHEN at >= ? AND reason = '' THEN 1 ELSE 0 END) OVER (PARTITION BY host) AS accepted,
+			       SUM(CASE WHEN at >= ? AND reason <> '' THEN 1 ELSE 0 END) OVER (PARTITION BY host) AS refused,
+			       MAX(CASE WHEN reason = '' THEN at END) OVER (PARTITION BY host) AS last_ok,
 			       ROW_NUMBER() OVER (PARTITION BY host ORDER BY id DESC) AS recency
 			FROM sent
-		) WHERE recency = 1`, cutoff)
+		) WHERE recency = 1`, cutoff, cutoff, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -499,16 +531,119 @@ func (l *ledger) summaries(window time.Duration) (map[string]hostSummary, error)
 	out := make(map[string]hostSummary, 8)
 	for rows.Next() {
 		var (
-			host  string
-			ms    int64
-			entry hostSummary
+			host   string
+			ms     int64
+			lastOK sql.NullInt64
+			entry  hostSummary
 		)
-		if err := rows.Scan(&host, &entry.SendsTotal, &entry.Sends, &ms, &entry.LastStatus, &entry.LastReason); err != nil {
+		if err := rows.Scan(&host, &entry.SendsTotal, &entry.Sends, &entry.Accepted, &entry.Refused, &lastOK, &ms, &entry.LastStatus, &entry.LastReason); err != nil {
 			return nil, err
 		}
 		entry.LastAt = time.UnixMilli(ms).UTC()
+		if lastOK.Valid {
+			entry.LastOKAt = time.UnixMilli(lastOK.Int64).UTC()
+		}
 		out[host] = entry
 	}
 
 	return out, rows.Err()
+}
+
+// dayCount is one bar of the activity chart: one UTC day, and how many of that
+// day's rows the engine took against how many it refused.
+type dayCount struct {
+	Day               time.Time
+	Accepted, Refused int
+}
+
+// daily returns one entry per calendar day from the UTC day of since through the
+// UTC day of now, inclusive, oldest first, with every day present even when
+// nothing was sent on it.
+//
+// The zero fill is the point. A chart drawn from only the days that have rows
+// would silently close the gaps, so a site that stopped submitting a week ago
+// would be drawn as a continuous line of activity up to today; filling the range
+// the caller asked for makes a quiet day a zero the chart can show as a stub.
+//
+// Days are UTC days because rows are stored as UTC milliseconds: a bar that moved
+// with the reader's timezone would not match any row it is drawn from.
+//
+// An empty host means every host. The fleet chart is this same series summed over
+// all of them, so it is the same statement with the filter dropped rather than a
+// second way of counting.
+//
+// A nil ledger - the panel with no database behind it - answers errNoLedger rather
+// than a series of zeroes. Thirty empty bars are drawn as "this site sent nothing
+// for a month", and this instance has no basis for that claim when it has no
+// history at all: the page can leave a chart out, but it cannot un-draw one it was
+// handed, so the honest answer is the same one history and summaries give.
+func (l *ledger) daily(host string, since, now time.Time) ([]dayCount, error) {
+	// Off is not empty, so this is the sentinel and not a zeroed month.
+	if l == nil {
+		return nil, errNoLedger
+	}
+
+	first, last := startOfUTCDay(since), startOfUTCDay(now)
+	if last.Before(first) {
+		return []dayCount{}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), ledgerWriteTimeout)
+	defer cancel()
+
+	// The upper bound is the end of now's own day rather than now itself: the
+	// series is made of whole days, and a row written earlier today belongs to the
+	// bar for today even when this is asked for at 09:00.
+	sqlQuery := `
+		SELECT at / ? AS day,
+		       SUM(CASE WHEN reason = '' THEN 1 ELSE 0 END) AS accepted,
+		       SUM(CASE WHEN reason <> '' THEN 1 ELSE 0 END) AS refused
+		FROM sent
+		WHERE at >= ? AND at < ?`
+	args := []any{ledgerDayMillis, first.UnixMilli(), last.AddDate(0, 0, 1).UnixMilli()}
+
+	if host != "" {
+		sqlQuery += ` AND host = ?`
+		args = append(args, host)
+	}
+
+	sqlQuery += ` GROUP BY day ORDER BY day`
+
+	rows, err := l.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	counted := make(map[int64]dayCount, 32)
+	for rows.Next() {
+		var (
+			day   int64
+			count dayCount
+		)
+		if err := rows.Scan(&day, &count.Accepted, &count.Refused); err != nil {
+			return nil, err
+		}
+		counted[day] = count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	series := make([]dayCount, 0, int(last.Sub(first)/(24*time.Hour))+1)
+	for day := first; !day.After(last); day = day.AddDate(0, 0, 1) {
+		count := counted[day.UnixMilli()/ledgerDayMillis]
+		count.Day = day
+		series = append(series, count)
+	}
+
+	return series, nil
+}
+
+// startOfUTCDay is the midnight that begins t's calendar day, in UTC - the day a
+// row counted at t appears under in the chart.
+func startOfUTCDay(t time.Time) time.Time {
+	u := t.UTC()
+
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 }
